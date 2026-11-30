@@ -22,20 +22,7 @@ export function checkDomainReputation(
   const cleanDomain = domain.toLowerCase().trim();
   const signals: DetectionSignal[] = [];
 
-  // Check Allowlist
-  for (const allowed of allowlist) {
-    const cleanAllowed = allowed.toLowerCase().trim();
-    if (cleanDomain === cleanAllowed || cleanDomain.endsWith('.' + cleanAllowed)) {
-      return {
-        isAllowlisted: true,
-        isBlocklisted: false,
-        matchedDomain: cleanAllowed,
-        signals: []
-      };
-    }
-  }
-
-  // Check Blocklist
+  // Explicit blocks take precedence over familiar domains.
   for (const blocked of blocklist) {
     const cleanBlocked = blocked.toLowerCase().trim();
     if (cleanDomain === cleanBlocked || cleanDomain.endsWith('.' + cleanBlocked)) {
@@ -59,6 +46,18 @@ export function checkDomainReputation(
         isBlocklisted: true,
         matchedDomain: cleanBlocked,
         signals
+      };
+    }
+  }
+
+  for (const allowed of allowlist) {
+    const cleanAllowed = allowed.toLowerCase().trim();
+    if (cleanDomain === cleanAllowed || cleanDomain.endsWith('.' + cleanAllowed)) {
+      return {
+        isAllowlisted: true,
+        isBlocklisted: false,
+        matchedDomain: cleanAllowed,
+        signals: []
       };
     }
   }

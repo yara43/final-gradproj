@@ -17,6 +17,7 @@ async function buildExtension() {
 
   // Core files to transpile from canonical src/core/ source of truth
   const files = [
+    { in: 'src/core/config/loginPolicy.ts', out: 'extension/config/loginPolicy.js' },
     { in: 'src/core/config/brands.ts', out: 'extension/config/brands.js' },
     { in: 'src/core/config/rules.ts', out: 'extension/config/rules.js' },
     { in: 'src/core/config/trustedProviders.ts', out: 'extension/config/trustedProviders.js' },

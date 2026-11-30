@@ -4,17 +4,6 @@ function checkDomainReputation(domain, customAllowlist, customBlocklist) {
   const blocklist = customBlocklist || DEMO_KNOWN_MALICIOUS_DOMAINS;
   const cleanDomain = domain.toLowerCase().trim();
   const signals = [];
-  for (const allowed of allowlist) {
-    const cleanAllowed = allowed.toLowerCase().trim();
-    if (cleanDomain === cleanAllowed || cleanDomain.endsWith("." + cleanAllowed)) {
-      return {
-        isAllowlisted: true,
-        isBlocklisted: false,
-        matchedDomain: cleanAllowed,
-        signals: []
-      };
-    }
-  }
   for (const blocked of blocklist) {
     const cleanBlocked = blocked.toLowerCase().trim();
     if (cleanDomain === cleanBlocked || cleanDomain.endsWith("." + cleanBlocked)) {
@@ -40,6 +29,18 @@ function checkDomainReputation(domain, customAllowlist, customBlocklist) {
       };
     }
   }
+  for (const allowed of allowlist) {
+    const cleanAllowed = allowed.toLowerCase().trim();
+    if (cleanDomain === cleanAllowed || cleanDomain.endsWith("." + cleanAllowed)) {
+      return {
+        isAllowlisted: true,
+        isBlocklisted: false,
+        matchedDomain: cleanAllowed,
+        signals: []
+      };
+    }
+  }
+
   return {
     isAllowlisted: false,
     isBlocklisted: false,

@@ -199,6 +199,7 @@ export interface SecurityAnalysisResult {
 export type AnalysisResult = SecurityAnalysisResult;
 
 export interface ExtensionSettings {
+  loginProviders?: Record<string,string[]>;
   protectionEnabled: boolean;
   detectionSensitivity: 'CONSERVATIVE' | 'BALANCED' | 'AGGRESSIVE';
   warningThreshold: number; // e.g. 70

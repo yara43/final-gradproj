@@ -1,5 +1,5 @@
-import { isTrustedFederatedProvider } from '../config/trustedProviders.js';
-function evaluateFormSecurity(pageUrl, formMeta) {
+import {approvedProviders} from '../config/loginPolicy.js';
+function evaluateFormSecurity(pageUrl, formMeta, loginProviders = {}) {
   const signals = [];
   if (!formMeta) return signals;
   const httpUrl = (value, base) => {
@@ -11,6 +11,7 @@ function evaluateFormSecurity(pageUrl, formMeta) {
     }
   };
   const page = httpUrl(pageUrl) ?? httpUrl("https://" + pageUrl);
+  const approved=approvedProviders(page?.href,loginProviders);
   const pageHost = page?.hostname ?? "";
   const submissions = (formMeta.suspiciousForms || []).flatMap((form) => {
     if (!form.hasPasswordField || form.hasHttpDestination === false || form.method.toUpperCase() === "DIALOG") return [];
@@ -55,7 +56,7 @@ function evaluateFormSecurity(pageUrl, formMeta) {
       evidence: { insecureFormsCount: insecureForms.length }
     });
   }
-  const rogueCrossOriginForms = submissions.filter(({ destination }) => page && destination.origin !== page.origin && !(destination.protocol === "https:" && isTrustedFederatedProvider(destination.hostname).isTrusted));
+  const rogueCrossOriginForms = submissions.filter(({ destination }) => page && destination.origin !== page.origin && !(destination.protocol === "https:" && approved.includes(destination.origin)));
   if (rogueCrossOriginForms.length > 0) {
     signals.push({
       id: "CROSS_ORIGIN_CREDENTIAL_HARVESTER",
@@ -64,7 +65,7 @@ function evaluateFormSecurity(pageUrl, formMeta) {
       severity: "CRITICAL",
       weight: 60,
       title: "Cross-Origin Credential Form Action (Data Drop)",
-      description: "The login form submits entered credentials to an unrelated external domain. This is a primary signature of credential harvesters.",
+      description: "The form targets a different origin that is not approved for this page. Verify the destination before submitting.",
       confidence: 0.96,
       evidence: {
         pageHost,
@@ -88,7 +89,7 @@ function evaluateFormSecurity(pageUrl, formMeta) {
   if (page && formMeta.hasPasswordInput) {
     for (const raw of formMeta.observedDestinations ?? []) {
       const dest = httpUrl(raw);
-      if (dest && (dest.protocol === "http:" || dest.origin !== page.origin && !isTrustedFederatedProvider(dest.hostname).isTrusted)) observed.add(dest.origin);
+      if (dest && (dest.protocol === "http:" || dest.origin !== page.origin && !approved.includes(dest.origin))) observed.add(dest.origin);
     }
   }
   if (observed.size) {

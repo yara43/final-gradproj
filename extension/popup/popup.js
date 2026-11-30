@@ -62,7 +62,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       currentTab = tabs[0];
       await loadTabSecurity(currentTab);
       const last=await chrome.runtime.sendMessage({type:'LAST_LOGIN_FOCUS',tabId:currentTab.id});
-      if(last?.page===currentTab.url){const el=document.getElementById('loginOwner');el.hidden=false;el.textContent='Last focused login: '+(last.frame||'unknown owner')+' ('+last.status+')';}
+      if(last?.page===currentTab.url){const el=document.getElementById('loginOwner');el.hidden=false;el.textContent='Last observed login on this page: '+(last.frame||'unknown owner')+' ('+last.status+')';}
     }
   } catch (err) {
     console.error('Error fetching tab:', err);
@@ -115,7 +115,7 @@ function renderAnalysis(analysis) {
 
   // 5-Tier Verdict labels
   const verdictDisplayMap = {
-    SAFE: 'SAFE',
+    SAFE: 'LOW PAGE RISK',
     LOW_RISK: 'LOW RISK',
     SUSPICIOUS: 'SUSPICIOUS',
     HIGH_RISK: 'HIGH RISK',

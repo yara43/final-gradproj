@@ -89,42 +89,6 @@ export function analyzePageSecurity(
     ? checkDomainReputation(domain, settings.allowlist, settings.blocklist)
     : { isAllowlisted: false, isBlocklisted: false, signals: [] };
 
-  // If Domain is explicitly allowlisted, immediately return SAFE with timeline
-  if (reputation.isAllowlisted) {
-    const timeline = buildSecurityTimeline({
-      url: rawUrl,
-      domain,
-      timestamp: Date.now(),
-      score: 0,
-      verdict: 'SAFE',
-      severity: 'SAFE',
-      signals: [],
-      isAllowlisted: true
-    });
-
-    return {
-      url: rawUrl,
-      domain,
-      timestamp: Date.now(),
-      score: 0,
-      severity: 'SAFE',
-      verdict: 'SAFE',
-      signals: [],
-      evidenceItems: [],
-      timeline,
-      reasons: ['Domain is explicitly included in the user trusted allowlist.'],
-      scanDurationMs: Math.round(performance.now() - startTime),
-      features: {
-        reputation: {
-          isAllowlisted: true,
-          isBlocklisted: false,
-          matchedDomain: reputation.matchedDomain
-        }
-      }
-    };
-  }
-
-  // 2. URL Structural Analysis
   const { features: urlFeatures, signals: urlSignals } = settings.enableUrlAnalysis
     ? extractUrlFeatures(rawUrl)
     : { features: undefined, signals: [] };
@@ -177,7 +141,7 @@ export function analyzePageSecurity(
 
   // 4. Form & DOM Analysis
   const formSignals = (settings.enableDomAnalysis && formMetadata)
-    ? evaluateFormSecurity(rawUrl, formMetadata)
+    ? evaluateFormSecurity(rawUrl, formMetadata, settings.loginProviders)
     : [];
 
   // 5. Social Engineering Analysis

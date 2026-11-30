@@ -1,5 +1,5 @@
 (() => {
-  let context=null, notice=null, sequence=0;
+  let latestRisk=null, context=null, notice=null, sequence=0;
   function clear(){notice?.remove();notice=null;}
   async function refresh(target) {
     const n=++sequence;
@@ -7,6 +7,7 @@
       const result=await chrome.runtime.sendMessage({type:'LOGIN_CONTEXT',focused:!!target});
       if(n!==sequence)return;
       context=result;
+      if(context && latestRisk?.page===context.page)context.highRisk=latestRisk.highRisk;
       clear();
       if(!target || !target.matches(':focus') || !context?.enabled || !['unexpected-frame','unverified'].includes(context.status))return;
       notice=document.createElement('div');
@@ -16,12 +17,18 @@
       box.append(line);document.documentElement.append(notice);
     } catch {if(n===sequence)context=null;}
   }
+  chrome.runtime.onMessage.addListener(m=>{
+    if(m.type==='LOGIN_PAGE_RISK'){
+      if(context && context.page!==m.page){latestRisk=null;context=null;refresh();return;}
+      latestRisk=m;if(context)context.highRisk=m.highRisk;
+    }
+  });
   refresh();
-  chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local' && changes.settings)refresh();});
+  chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local' && changes.settings){latestRisk=null;context=null;refresh();}});
   document.addEventListener('focusin',e=>{
     const field=e.composedPath()[0];
     if(field?.matches?.('input[type=password],input[autocomplete=one-time-code],input[name*="otp" i]'))refresh(field); else clear();
   },true);
   document.addEventListener('focusout',clear,true);
-  document.addEventListener('submit',e=>PhishGuardLoginGate.guard(e,context,globalThis.PhishGuardPageHighRisk?.() ?? !!context?.highRisk,msg=>window.confirm(msg)),true);
+  document.addEventListener('submit',e=>PhishGuardLoginGate.guard(e,context,!!context?.highRisk || !!globalThis.PhishGuardPageHighRisk?.(),msg=>window.confirm(msg)),true);
 })();

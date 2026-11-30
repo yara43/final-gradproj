@@ -50,12 +50,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       await chrome.storage.local.set({ settings });
     }
 
-    chrome.runtime.sendMessage({
-      type: 'DISMISS_WARNING_FOR_DOMAIN',
-      domain: targetDomain
-    }, () => {
-      window.location.href = targetUrl;
-    });
+    const button=document.getElementById('allowlistBtn');
+    button.textContent='Saved as familiar. Current warning still applies.';
+    button.disabled=true;
   });
 
   // Run full analysis to display all signals and evidence
