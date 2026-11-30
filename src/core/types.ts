@@ -46,6 +46,7 @@ export interface ProtectedBrand {
 }
 
 export interface FormAnalysisMetadata {
+  observedDestinations?: string[];
   hasPasswordInput: boolean;
   hasCreditCardInput: boolean;
   hasSsnInput: boolean;
@@ -60,6 +61,7 @@ export interface FormAnalysisMetadata {
     identityLabels?: string[];
     hasCreditCardField?: boolean;
     has2FAField?: boolean;
+    hasHttpDestination?: boolean;
     hasPasswordField: boolean;
     inputCount: number;
     hiddenInputsCount: number;

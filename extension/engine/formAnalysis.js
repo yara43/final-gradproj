@@ -2,13 +2,19 @@ import { isTrustedFederatedProvider } from '../config/trustedProviders.js';
 function evaluateFormSecurity(pageUrl, formMeta) {
   const signals = [];
   if (!formMeta) return signals;
-  let pageHost = "";
-  try {
-    const parsed = new URL(pageUrl.startsWith("http") ? pageUrl : "https://" + pageUrl);
-    pageHost = parsed.hostname.toLowerCase();
-  } catch {
-    pageHost = pageUrl.toLowerCase();
-  }
+  const httpUrl = (value, base = undefined) => {
+    try {
+      const url = new URL(value, base);
+      return ['http:', 'https:'].includes(url.protocol) ? url : null;
+    } catch { return null; }
+  };
+  const page = httpUrl(pageUrl) ?? httpUrl('https://' + pageUrl);
+  const pageHost = page?.hostname ?? '';
+  const submissions = (formMeta.suspiciousForms || []).flatMap(form => {
+    if (!form.hasPasswordField || form.hasHttpDestination === false || form.method.toUpperCase() === 'DIALOG') return [];
+    const destination = httpUrl(form.action, page?.href);
+    return destination ? [{form, destination}] : [];
+  });
   if (formMeta.hasPasswordInput) {
     signals.push({
       id: "SIGNAL_PASSWORD_INPUT_PRESENT",
@@ -33,7 +39,7 @@ function evaluateFormSecurity(pageUrl, formMeta) {
       confidence: 0.9
     });
   }
-  const insecureForms = (formMeta.suspiciousForms || []).filter((f) => f.isInsecureHttp);
+  const insecureForms = submissions.filter(({destination}) => destination.protocol === "http:");
   if (insecureForms.length > 0) {
     signals.push({
       id: "SIGNAL_INSECURE_FORM_ACTION",
@@ -47,20 +53,12 @@ function evaluateFormSecurity(pageUrl, formMeta) {
       evidence: { insecureFormsCount: insecureForms.length }
     });
   }
-  const rogueCrossOriginForms = (formMeta.suspiciousForms || []).filter((f) => {
-    if (!f.isCrossOrigin || !f.hasPasswordField) return false;
-    let actionHost = "";
-    try {
-      actionHost = new URL(f.action, pageUrl).hostname.toLowerCase();
-    } catch {
-      actionHost = "";
-    }
-    const { isTrusted } = isTrustedFederatedProvider(actionHost);
-    return !isTrusted;
-  });
+  const rogueCrossOriginForms = submissions.filter(({destination}) =>
+    page && destination.origin !== page.origin &&
+    !(destination.protocol === 'https:' && isTrustedFederatedProvider(destination.hostname).isTrusted));
   if (rogueCrossOriginForms.length > 0) {
     signals.push({
-      id: "SIGNAL_CROSS_ORIGIN_CREDENTIAL_FORM",
+      id: "CROSS_ORIGIN_CREDENTIAL_HARVESTER",
       category: "DOM_SECURITY",
       type: "CROSS_ORIGIN_CREDENTIAL_HARVESTER",
       severity: "CRITICAL",
@@ -70,9 +68,29 @@ function evaluateFormSecurity(pageUrl, formMeta) {
       confidence: 0.96,
       evidence: {
         pageHost,
-        crossOriginActions: rogueCrossOriginForms.map((f) => f.action)
+        crossOriginActions: [...new Set(rogueCrossOriginForms.map(({destination}) => destination.origin))]
       }
     });
+  }
+  if (submissions.some(({form}) => form.method.toUpperCase() === 'GET')) {
+    signals.push({id:'SIGNAL_PASSWORD_FORM_GET', category:'DOM_SECURITY', type:'PASSWORD_FORM_GET_SUBMISSION',
+      severity:'MEDIUM', weight:25, title:'Password form uses GET',
+      description:'Credentials may enter URL history or logs.', confidence:0.95});
+  }
+  const observed = new Set();
+  if (page && formMeta.hasPasswordInput) {
+    for (const raw of formMeta.observedDestinations ?? []) {
+      const dest = httpUrl(raw);
+      if (dest && (dest.protocol === 'http:' || (dest.origin !== page.origin && !isTrustedFederatedProvider(dest.hostname).isTrusted))) observed.add(dest.origin);
+    }
+  }
+  if (observed.size) {
+    const insecure = [...observed].some(o => o.startsWith('http:'));
+    signals.push({id:'SIGNAL_POTENTIAL_JS_CREDENTIAL_SUBMISSION', category:'DOM_SECURITY', type:'POTENTIAL_JS_CREDENTIAL_SUBMISSION',
+      severity:insecure?'HIGH':'MEDIUM', weight:insecure?40:35, confidence:0.55,
+      title:'Unexpected request while a password form was present',
+      description:'This request may be unrelated to the form; its contents were not inspected.',
+      evidence:{destinations:[...observed]}});
   }
   if (formMeta.hasHiddenCredentialFields) {
     signals.push({
