@@ -132,7 +132,7 @@ async function performTabScan(tabId, url, formMetadata = null, socialMeta = null
   const analysis = analyzePageSecurity(url, formMetadata, redirectData, settings, socialMeta, downloadContext);
   const correlated = correlateSecurityEvents({
     tabId, url, domain: analysis.domain,
-    events: tabEvents.filter(event => event.type !== 'CREDENTIAL_SUBMISSION_PATTERN'),
+    events: [...tabEvents.filter(event => !['CREDENTIAL_SUBMISSION_PATTERN','BRAND_IDENTITY_DETECTED','DOMAIN_MISMATCH_DETECTED','FREE_HOSTING_DETECTED'].includes(event.type)), ...(cached?.url === url && cached.brandEvent ? [cached.brandEvent] : [])],
     ...analysis.features?.reputation
   });
 
@@ -470,10 +470,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const url = sender.url || message.url;
     if (tabId != null && url && sender.frameId === 0 && message.formMetadata) {
       const { formMetadata, socialMeta } = message;
-      tabDomMetadata.set(tabId, { url, documentId: sender.documentId, formMetadata, socialMeta });
+      
       const brandEvent = createPageBrandingEvent({
-        tabId, url, title: formMetadata.pageTitle, headings: socialMeta?.visibleHeadingsSample
+        tabId, url, title: formMetadata.pageTitle, formMetadata, headings: socialMeta?.visibleHeadingsSample
       });
+      tabDomMetadata.set(tabId, { url, documentId: sender.documentId, formMetadata, socialMeta, brandEvent });
       if (brandEvent) globalEventStore.recordEvent(brandEvent);
 
       performTabScan(tabId, url, formMetadata, socialMeta).then(result => {

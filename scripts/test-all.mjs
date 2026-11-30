@@ -1,0 +1,5 @@
+import {spawnSync} from 'node:child_process';
+const files=['scripts/test-domain-parser.mjs','scripts/test-hosting-boundaries.mjs','formInspection.test.mjs','scripts/test-brand-review.mjs','scripts/test-coverage.mjs'];
+let failed=0;
+for(const f of files){console.log('\n=== '+f+' ===');const r=spawnSync(process.execPath,[f],{cwd:new URL('../',import.meta.url),stdio:'inherit'});if(r.error||r.status!==0)failed++;}
+console.log('Test files passed: '+(files.length-failed)+'/'+files.length);process.exitCode=failed?1:0;

@@ -61,7 +61,10 @@ const twoFaInputs = Array.from(query([
     const controls = Array.from(form.elements);
     const inputs = controls.filter((control) => control.tagName === "INPUT");
     const hasPasswordField = inputs.some((input) => input.type === "password");
-    const hiddenInputsCount = inputs.filter((input) => input.type === "hidden").length;
+    const identityLabels = hasPasswordField ? Array.from(form.querySelectorAll('legend,h1,h2,h3,button,label'))
+        .filter(el => !el.closest('[contenteditable]')).slice(0,12)
+        .map(el => Array.from(el.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join(' ').trim().slice(0,100)).filter(Boolean) : [];
+      const hiddenInputsCount = inputs.filter((input) => input.type === "hidden").length;
     hasHiddenCredentialFields ||= hasPasswordField && hiddenInputsCount > 5;
     const destinations = [{
       action: form.getAttribute("action"),
@@ -83,7 +86,7 @@ const twoFaInputs = Array.from(query([
         method,
         isCrossOrigin: !!page && !!destination && page.origin !== destination.origin,
         isInsecureHttp: destination?.protocol === "http:",
-        hasPasswordField,
+        hasPasswordField, identityLabels,
         inputCount: controls.filter((control) => control.matches("input, select, textarea")).length,
         hiddenInputsCount,
         hasHttpDestination: !!destination

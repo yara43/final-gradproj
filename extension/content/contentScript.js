@@ -127,6 +127,10 @@
 
         if (lastReportedHash === stateHash) {
           currentAnalysis = response.result;
+          if (currentAnalysis.score < 40) {
+            document.getElementById('phishguard-warning-banner')?.remove();
+            document.getElementById('phishguard-risk-modal')?.remove();
+          }
         }
       });
 
@@ -182,11 +186,11 @@
   const observerOptions = {
     childList: true,
     subtree: true,
+    characterData: true,
     attributes: true,
     attributeFilter: ['action', 'method', 'formaction', 'formmethod', 'type', 'name',
             'id', 'autocomplete', 'form', 'href']
   };
-  observer.observe(document.documentElement, observerOptions);
   observer.observe(document.documentElement, observerOptions);
 
   let lastPageUrl = window.location.href;

@@ -149,7 +149,7 @@ function correlateSecurityEvents(input) {
     reasons.push(`Its domain does not match ${brandName}'s official domain (${impersonatedBranding.canonicalDomains[0]}).`);
     if (hasLoginForm) reasons.push("Authentication credential fields are present.");
     if (hasCrossOriginFormAction) reasons.push("Form data is submitted to an external destination.");
-  } else if (isFreeHostingHost && (hasPaymentForm || hasLoginForm)) {
+  } else if (isFreeHostingHost && hasPaymentForm) {
     let weight = 50;
     if (hasPaymentForm) weight += 15;
     if (hasLoginForm) weight += 10;

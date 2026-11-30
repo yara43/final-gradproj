@@ -232,7 +232,7 @@ export function correlateSecurityEvents(input: CorrelatorInput): CorrelatedThrea
   }
 
   // RULE C: Unbranded Payment / E-Commerce Collection on Free Hosting (e.g., random-shop.vercel.app)
-  else if (isFreeHostingHost && (hasPaymentForm || hasLoginForm)) {
+  else if (isFreeHostingHost && hasPaymentForm) {
     let weight = 50;
     if (hasPaymentForm) weight += 15;
     if (hasLoginForm) weight += 10;

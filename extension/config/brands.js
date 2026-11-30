@@ -66,7 +66,7 @@ const DEFAULT_PROTECTED_BRANDS = [
   {
     id: "microsoft",
     name: "Microsoft / Outlook / Office",
-    canonicalDomains: ["microsoft.com", "live.com", "office.com", "office365.com", "outlook.com", "microsoftonline.com", "msn.com", "sharepoint.com"],
+    canonicalDomains: ["microsoft.com", "cloud.microsoft", "live.com", "office.com", "office365.com", "outlook.com", "microsoftonline.com", "msn.com", "sharepoint.com"],
     keywords: ["microsoft", "outlook", "office365", "micros0ft", "ms-online", "office-update"],
     category: "TECH"
   },
@@ -136,7 +136,7 @@ const DEFAULT_PROTECTED_BRANDS = [
   {
     id: "github",
     name: "GitHub",
-    canonicalDomains: ["github.com", "githubusercontent.com", "github.blog"],
+    canonicalDomains: ["github.com", "github.io", "githubusercontent.com", "github.blog"],
     keywords: ["github", "g1thub", "github-login", "github-auth"],
     category: "TECH"
   },

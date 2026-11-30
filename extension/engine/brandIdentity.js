@@ -62,7 +62,7 @@ const KNOWN_BRANDS = [
   {
     id: "microsoft",
     name: "Microsoft / Outlook / Office",
-    canonicalDomains: ["microsoft.com", "live.com", "office.com", "office365.com", "outlook.com", "microsoftonline.com", "msn.com", "sharepoint.com"],
+    canonicalDomains: ["microsoft.com", "cloud.microsoft", "live.com", "office.com", "office365.com", "outlook.com", "microsoftonline.com", "msn.com", "sharepoint.com"],
     knownAuthDomains: ["login.microsoftonline.com", "login.live.com"],
     aliases: ["microsoft", "outlook", "office 365", "microsoft 365"],
     keywords: ["microsoft", "outlook", "office365", "micros0ft", "ms-online"],
@@ -144,7 +144,7 @@ const KNOWN_BRANDS = [
   {
     id: "github",
     name: "GitHub",
-    canonicalDomains: ["github.com", "githubusercontent.com", "github.blog"],
+    canonicalDomains: ["github.com", "github.io", "githubusercontent.com", "github.blog"],
     aliases: ["github", "github inc"],
     keywords: ["github", "g1thub", "github sign in"],
     category: "TECH"
@@ -207,7 +207,7 @@ const FREE_HOSTING_PROVIDERS = {
 };
 function sharedHost(hostname) {
   return Object.keys(FREE_HOSTING_PROVIDERS).find(
-    (provider) => hostname === provider || hostname.endsWith("." + provider)
+    (provider) => hostname.endsWith("." + provider)
   );
 }
 function extractRegisteredDomain(hostname) {
