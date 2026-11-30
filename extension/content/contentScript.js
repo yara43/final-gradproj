@@ -23,6 +23,7 @@
   window.__PHISHGUARD_INITIALIZED__ = true;
 
   let currentAnalysis = null;
+  globalThis.PhishGuardPageHighRisk = () => currentAnalysis?.score >= 60;
   let lastReportedHash = '';
   let mutationTimeout = null;
   let lastScanTime = 0;
@@ -142,6 +143,8 @@
   // Pre-flight form submit security interception
   document.addEventListener('submit', (e) => {
     if (!currentAnalysis) return;
+    // Credential forms are handled by the per-attempt gate, including external form controls.
+    if (Array.from(e.target?.elements || []).some(x=>x.matches('input[type=password],input[autocomplete=one-time-code],input[name*="otp" i]'))) return;
     if (isWarningDismissedForSession) return;
 
     const isHighRisk = currentAnalysis.score >= 60 || currentAnalysis.verdict === 'DANGEROUS' || currentAnalysis.verdict === 'HIGH_RISK';

@@ -61,6 +61,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (tabs && tabs.length > 0) {
       currentTab = tabs[0];
       await loadTabSecurity(currentTab);
+      const last=await chrome.runtime.sendMessage({type:'LAST_LOGIN_FOCUS',tabId:currentTab.id});
+      if(last?.page===currentTab.url){const el=document.getElementById('loginOwner');el.hidden=false;el.textContent='Last focused login: '+(last.frame||'unknown owner')+' ('+last.status+')';}
     }
   } catch (err) {
     console.error('Error fetching tab:', err);
