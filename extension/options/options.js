@@ -5,12 +5,24 @@ let currentSettings = { ...DEFAULT_SETTINGS };
 document.addEventListener('DOMContentLoaded', async () => {
   await loadSettings();
   setupListeners();
+  document.getElementById('saveProviders').onclick=async()=>{
+    const output=document.getElementById('providerStatus'), pairs=Object.create(null);
+    try {
+      for(const line of document.getElementById('loginProviders').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)){
+        const bits=line.split(/\s+/);
+        if(bits.length!==2 || !bits.every(v=>new URL(v).origin===v && new URL(v).protocol==='https:'))throw Error('Enter exactly two HTTPS origins per line, without paths or trailing slashes.');
+        (pairs[bits[0]]??=[]).push(bits[1]);
+      }
+      currentSettings.loginProviders=pairs;await saveSettings();output.textContent='Login relationships saved.';
+    }catch(e){output.textContent=e.message;}
+  };
 });
 
 async function loadSettings() {
   const data = await chrome.storage.local.get('settings');
   currentSettings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
 
+  document.getElementById('loginProviders').value=Object.entries(currentSettings.loginProviders || {}).flatMap(([site,providers])=>providers.map(p=>site+' '+p)).join('\n');
   // Set checkboxes
   document.getElementById('protectionEnabled').checked = currentSettings.protectionEnabled ?? true;
   document.getElementById('enableUrlAnalysis').checked = currentSettings.enableUrlAnalysis ?? true;

@@ -1,3 +1,4 @@
+import {inspectFrame} from './loginFrameInspector.js';
 import { analyzePageSecurity } from '../engine/riskScoring.js';
 import { DEFAULT_SETTINGS } from '../config/rules.js';
 import { globalEventStore } from '../events/eventStore.js';
@@ -9,6 +10,7 @@ import { createDownloadSecurityEvent } from '../events/downloadEvents.js';
 import { correlateSecurityEvents } from '../events/eventCorrelator.js';
 
 // In-memory cache with MV3 chrome.storage.session integration
+const lastLoginFocus = new Map();
 const tabScanResults = new Map();
 const tabRedirectHistory = new Map();
 const tabDownloadContexts = new Map();
@@ -353,7 +355,7 @@ chrome.webNavigation.onBeforeNavigate.addListener((details) => {
 
 chrome.webNavigation.onCommitted.addListener((details) => {
   if (details.frameId !== 0) return;
-  
+  lastLoginFocus.delete(details.tabId);
   const tabId = details.tabId;
   const isRedirect = details.transitionQualifiers && (
     details.transitionQualifiers.includes('server_redirect') ||
@@ -453,6 +455,7 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+  lastLoginFocus.delete(tabId);
   tabScanResults.delete(tabId);
   tabRedirectHistory.delete(tabId);
   tabDownloadContexts.delete(tabId);
@@ -464,6 +467,17 @@ chrome.tabs.onRemoved.addListener((tabId) => {
  * Message Dispatcher for Content Scripts and Extension Popups
  */
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.type === 'LOGIN_CONTEXT' && sender.tab?.id != null) {
+    getSettings().then(settings=>{
+      const info=inspectFrame(sender,settings);
+      const analysis=tabScanResults.get(sender.tab.id);
+      if(message.focused && info.enabled)lastLoginFocus.set(sender.tab.id,{frame:info.frame,top:info.top,status:info.status,page:sender.tab.url});
+      sendResponse({...info,highRisk:analysis?.url===sender.tab.url && analysis.score>=60});
+    }).catch(()=>sendResponse(null));return true;
+  }
+  if(message.type==='LAST_LOGIN_FOCUS' && !sender.tab && sender.url===chrome.runtime.getURL('popup/popup.html')){
+    sendResponse(lastLoginFocus.get(message.tabId)||null);return;
+  }
   // 1. Content Script Reports DOM Form & Social Engineering Metadata
   if (message.type === 'PHISHGUARD_DOM_METADATA') {
     const tabId = sender.tab?.id;
