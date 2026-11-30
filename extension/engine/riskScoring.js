@@ -55,38 +55,6 @@ function analyzePageSecurity(rawUrl, formMetadata, redirectData, customSettings,
     };
   }
   const reputation = settings.enableReputationLayer ? checkDomainReputation(domain, settings.allowlist, settings.blocklist) : { isAllowlisted: false, isBlocklisted: false, signals: [] };
-  if (reputation.isAllowlisted) {
-    const timeline2 = buildSecurityTimeline({
-      url: rawUrl,
-      domain,
-      timestamp: Date.now(),
-      score: 0,
-      verdict: "SAFE",
-      severity: "SAFE",
-      signals: [],
-      isAllowlisted: true
-    });
-    return {
-      url: rawUrl,
-      domain,
-      timestamp: Date.now(),
-      score: 0,
-      severity: "SAFE",
-      verdict: "SAFE",
-      signals: [],
-      evidenceItems: [],
-      timeline: timeline2,
-      reasons: ["Domain is explicitly included in the user trusted allowlist."],
-      scanDurationMs: Math.round(performance.now() - startTime),
-      features: {
-        reputation: {
-          isAllowlisted: true,
-          isBlocklisted: false,
-          matchedDomain: reputation.matchedDomain
-        }
-      }
-    };
-  }
   const { features: urlFeatures, signals: urlSignals } = settings.enableUrlAnalysis ? extractUrlFeatures(rawUrl) : { features: void 0, signals: [] };
   const typosquatResult = settings.enableTyposquatting ? analyzeTyposquatting(domain, settings.protectedBrands) : { signals: [], targetBrand: void 0, isLegitimateBrand: false };
   const pageTitle = formMetadata?.pageTitle || "";
@@ -127,7 +95,7 @@ function analyzePageSecurity(rawUrl, formMetadata, redirectData, customSettings,
       });
     }
   }
-  const formSignals = settings.enableDomAnalysis && formMetadata ? evaluateFormSecurity(rawUrl, formMetadata) : [];
+  const formSignals = settings.enableDomAnalysis && formMetadata ? evaluateFormSecurity(rawUrl, formMetadata, settings.loginProviders) : [];
   const socialSignals = settings.enableSocialEngineering && socialMeta ? evaluateSocialEngineering(socialMeta) : [];
   const downloadSignals = settings.enableDownloadContext && downloadContext ? evaluateDownloadContext(downloadContext) : [];
   const redirectSignals = settings.enableRedirectAnalysis && redirectData ? analyzeRedirectChain(redirectData) : [];

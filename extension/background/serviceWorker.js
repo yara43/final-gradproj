@@ -10,7 +10,7 @@ import { createDownloadSecurityEvent } from '../events/downloadEvents.js';
 import { correlateSecurityEvents } from '../events/eventCorrelator.js';
 
 // In-memory cache with MV3 chrome.storage.session integration
-const lastLoginFocus = new Map();
+const focusKey = id => "loginFocus_" + id;
 const tabScanResults = new Map();
 const tabRedirectHistory = new Map();
 const tabDownloadContexts = new Map();
@@ -135,6 +135,7 @@ async function performTabScan(tabId, url, formMetadata = null, socialMeta = null
   const correlated = correlateSecurityEvents({
     tabId, url, domain: analysis.domain,
     events: [...tabEvents.filter(event => !['CREDENTIAL_SUBMISSION_PATTERN','BRAND_IDENTITY_DETECTED','DOMAIN_MISMATCH_DETECTED','FREE_HOSTING_DETECTED'].includes(event.type)), ...(cached?.url === url && cached.brandEvent ? [cached.brandEvent] : [])],
+    loginProviders:settings.loginProviders,
     ...analysis.features?.reputation
   });
 
@@ -145,6 +146,7 @@ async function performTabScan(tabId, url, formMetadata = null, socialMeta = null
   }
 
   tabScanResults.set(tabId, analysis);
+  try {await chrome.tabs.sendMessage(tabId,{type:'LOGIN_PAGE_RISK',page:url,highRisk:analysis.score>=60});} catch { /* no content script */ }
   await setSessionData(`tab_${tabId}`, analysis);
 
   // Update extension badge
@@ -152,21 +154,6 @@ async function performTabScan(tabId, url, formMetadata = null, socialMeta = null
 
   // Save to local scan history (privacy-safe: domain, score, timestamp, top signals only)
   await recordScanHistory(analysis);
-
-  // STEP 2: Send structured privacy-safe telemetry event to VPS Backend
-  dispatchTelemetryToVPS(url, analysis, formMetadata, redirectData, settings).then(serverVerdict => {
-    if (serverVerdict && serverVerdict.incidentId) {
-      analysis.incidentId = serverVerdict.incidentId;
-      if (serverVerdict.score > analysis.score) {
-        analysis.score = serverVerdict.score;
-        analysis.verdict = serverVerdict.verdict;
-        analysis.severity = serverVerdict.severity;
-        updateBadge(tabId, analysis.verdict, analysis.score);
-      }
-    }
-  }).catch(() => {
-    // Non-blocking offline fallback
-  });
 
   // Check if warning interstitial is required
   const sessionDismissed = await getSessionData('dismissed_domains') || [];
@@ -200,66 +187,6 @@ async function performTabScan(tabId, url, formMetadata = null, socialMeta = null
 
   return analysis;
 }
-/**
- * STEP 2: Dispatches structured, privacy-preserving observation event to PhishGuard VPS API
- * 
- * STRICT PRIVACY CONTRACT:
- * - NO passwords
- * - NO credit card numbers
- * - NO cookies or tokens
- * - NO raw form input values
- * - NO typed request bodies
- */
-async function dispatchTelemetryToVPS(url, analysis, formMetadata, redirectData, settings) {
-  try {
-    const endpoint = settings.telemetryEndpoint || '/api/telemetry';
-    
-        const payload = {
-      event_type: 'page_analysis',
-      url: parseHttpUrl(url)?.origin ?? '',
-      domain: analysis.domain,
-      title: formMetadata?.pageTitle || '',
-      forms: {
-        password: !!formMetadata?.hasPasswordInput,
-        payment: !!formMetadata?.hasCreditCardInput,
-        otp: !!formMetadata?.has2FAInput,
-        ssn: !!formMetadata?.hasSsnInput
-      },
-      cross_origin_forms: (formMetadata?.suspiciousForms || []).map(f => ({
-       action: parseHttpUrl(f.action)?.origin ?? '',
-        method: f.method,
-        is_cross_origin: f.isCrossOrigin,
-        has_password: f.hasPasswordField
-      })),
-      redirects: (redirectData?.hops || [])
-  .map(h => parseHttpUrl(h.url)?.origin)
-  .filter(Boolean),
-      detected_brands: analysis.targetBrand ? [analysis.targetBrand.name] : [],
-      timestamp: new Date().toISOString()
-    };
-
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-PhishGuard-Agent': 'MV3-Extension',
-        'X-Extension-Version': '1.0.0'
-      },
-      body: JSON.stringify(payload)
-    });
-
-    if (res.ok) {
-      return await res.json();
-    }
-  } catch (err) {
-    // Graceful offline failover
-  }
-  return null;
-}
-
-/**
- * Record non-sensitive metadata in local scan history
- */
 async function recordScanHistory(analysis) {
   try {
     const data = await chrome.storage.local.get(['history', 'settings']);
@@ -295,7 +222,7 @@ async function recordScanHistory(analysis) {
  */
 if (chrome.webRequest && chrome.webRequest.onBeforeRequest) {
   chrome.webRequest.onBeforeRequest.addListener(
-    (details) => {
+    async (details) => {
       if (details.tabId < 0 || details.frameId !== 0 || !details.documentId) return;
       if (!['POST', 'PUT', 'PATCH'].includes(details.method)) return;
 
@@ -316,7 +243,7 @@ if (chrome.webRequest && chrome.webRequest.onBeforeRequest) {
         method: details.method,
         type: details.type,
         timeStamp: details.timeStamp
-      }, true);
+      }, true, (await getSettings()).loginProviders);
 
       if (!event.sensitiveSubmissionPattern) return;
       const alreadyObserved = globalEventStore.getTabEvents(details.tabId).some(previous =>
@@ -355,7 +282,7 @@ chrome.webNavigation.onBeforeNavigate.addListener((details) => {
 
 chrome.webNavigation.onCommitted.addListener((details) => {
   if (details.frameId !== 0) return;
-  lastLoginFocus.delete(details.tabId);
+  void chrome.storage.session.remove(focusKey(details.tabId)).catch(()=>{});
   const tabId = details.tabId;
   const isRedirect = details.transitionQualifiers && (
     details.transitionQualifiers.includes('server_redirect') ||
@@ -455,7 +382,7 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
-  lastLoginFocus.delete(tabId);
+  void chrome.storage.session.remove(focusKey(tabId)).catch(()=>{});
   tabScanResults.delete(tabId);
   tabRedirectHistory.delete(tabId);
   tabDownloadContexts.delete(tabId);
@@ -468,15 +395,22 @@ chrome.tabs.onRemoved.addListener((tabId) => {
  */
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'LOGIN_CONTEXT' && sender.tab?.id != null) {
-    getSettings().then(settings=>{
+    getSettings().then(async settings=>{
       const info=inspectFrame(sender,settings);
-      const analysis=tabScanResults.get(sender.tab.id);
-      if(message.focused && info.enabled)lastLoginFocus.set(sender.tab.id,{frame:info.frame,top:info.top,status:info.status,page:sender.tab.url});
-      sendResponse({...info,highRisk:analysis?.url===sender.tab.url && analysis.score>=60});
+      const analysis=tabScanResults.get(sender.tab.id) ?? await getSessionData('tab_'+sender.tab.id);
+      if(message.focused && info.enabled && sender.documentId)await setSessionData(focusKey(sender.tab.id),{
+        frame:info.frame,top:info.top,status:info.status,page:sender.tab.url,frameId:sender.frameId,documentId:sender.documentId
+      });
+      sendResponse({...info,page:sender.tab.url,highRisk:analysis?.url===sender.tab.url && analysis.score>=60});
     }).catch(()=>sendResponse(null));return true;
   }
   if(message.type==='LAST_LOGIN_FOCUS' && !sender.tab && sender.url===chrome.runtime.getURL('popup/popup.html')){
-    sendResponse(lastLoginFocus.get(message.tabId)||null);return;
+    (async()=>{
+      const last=await getSessionData(focusKey(message.tabId));
+      if(!last || !(await getSettings()).protectionEnabled)return null;
+      const frame=await chrome.webNavigation.getFrame({tabId:message.tabId,frameId:last.frameId});
+      return frame?.documentId===last.documentId ? last : null;
+    })().then(sendResponse).catch(()=>sendResponse(null));return true;
   }
   // 1. Content Script Reports DOM Form & Social Engineering Metadata
   if (message.type === 'PHISHGUARD_DOM_METADATA') {

@@ -10,7 +10,8 @@ globalThis.PhishGuardLoginGate = (() => {
     if(ctx?.enabled===false || d.method==='dialog') return [];
     const out=[];
     if(high) out.push('This page already has a high risk assessment.');
-    if(!ctx || ctx.status==='unverified') out.push('The owner of this login field could not be verified.');
+    if(!ctx) out.push('Login verification is not available yet. This is not a phishing verdict.');
+    if(ctx?.status==='unverified') out.push('The owner of this login field could not be verified.');
     if(ctx?.status==='unexpected-frame') out.push('The login field belongs to an unexpected embedded site.');
     if(!d.https) out.push('The destination is not verified HTTPS.');
     else if(d.origin!==ctx?.frame && !ctx?.providers?.includes(d.origin)) out.push('The destination differs from the form owner and its approved providers.');

@@ -1,22 +1,8 @@
-import { isTrustedFederatedProvider } from '../config/trustedProviders.js';
+import {approvedProviders,httpOrigin} from '../config/loginPolicy.js';
 function correlateSecurityEvents(input) {
-  const { tabId, url, domain, events, isAllowlisted, isBlocklisted, matchedBlocklistDomain } = input;
+  const { tabId, url, domain, events, isBlocklisted, matchedBlocklistDomain } = input;
   const timestamp = Date.now();
-  if (isAllowlisted) {
-    return {
-      tabId,
-      url,
-      domain,
-      timestamp,
-      score: 0,
-      severity: "SAFE",
-      verdict: "SAFE",
-      evidence: [],
-      reasons: ["Domain is explicitly included in your trusted allowlist."],
-      eventsCount: events.length,
-      timeline: events
-    };
-  }
+  const approved=approvedProviders(url,input.loginProviders);
   if (isBlocklisted) {
     return {
       tabId,
@@ -62,15 +48,13 @@ function correlateSecurityEvents(input) {
   const has2FAForm = formEvents.some((f) => f.has2FAField || f.formType === "VERIFICATION_2FA");
   const rogueCrossOriginForm = formEvents.find((f) => {
     if (!f.actionIsCrossOrigin) return false;
-    const { isTrusted } = isTrustedFederatedProvider(f.actionHostname);
-    return !isTrusted;
+    return !approved.includes(httpOrigin(f.actionUrl) ?? '');
   });
   const hasCrossOriginFormAction = !!rogueCrossOriginForm;
   const hasInsecureForm = formEvents.some((f) => f.actionIsInsecure);
   const untrustedCrossOriginNetworkPost = networkEvents.find((n) => {
     if (!n.isCrossOrigin || n.method !== "POST") return false;
-    const { isTrusted } = isTrustedFederatedProvider(n.destinationHostname);
-    return !isTrusted;
+    return !approved.includes(httpOrigin(n.destinationUrl) ?? '');
   });
   const hasCrossOriginNetworkPost = !!untrustedCrossOriginNetworkPost;
   const hasSensitiveExfiltration = networkEvents.some((n) => n.sensitiveSubmissionPattern);

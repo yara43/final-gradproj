@@ -1,6 +1,5 @@
-import { extractRegisteredDomain } from '../engine/brandIdentity.js';
-import { isTrustedFederatedProvider } from '../config/trustedProviders.js';
-function createNetworkSecurityEvent(obs, hasActiveCredentialForm = false) {
+import {approvedProviders,httpOrigin} from '../config/loginPolicy.js';
+function createNetworkSecurityEvent(obs, hasActiveCredentialForm = false, loginProviders = {}) {
   let pageHostname = "";
   let destHostname = "";
   let pageOrigin = "";
@@ -18,10 +17,9 @@ function createNetworkSecurityEvent(obs, hasActiveCredentialForm = false) {
   } catch {
     destHostname = obs.requestUrl.toLowerCase();
   }
-  const pageRegDomain = extractRegisteredDomain(pageHostname);
-  const destRegDomain = extractRegisteredDomain(destHostname);
-  const isCrossOrigin = pageRegDomain !== destRegDomain && destHostname !== "" && pageHostname !== "";
-  const { isTrusted: isTrustedFederated, provider } = isTrustedFederatedProvider(destHostname);
+  const destOrigin=httpOrigin(obs.requestUrl);
+  const isCrossOrigin=!!destOrigin && pageOrigin!==destOrigin;
+  const isTrustedFederated=approvedProviders(pageOrigin,loginProviders).includes(destOrigin ?? '');
   const isPost = obs.method.toUpperCase() === "POST";
   const sensitiveSubmissionPattern = isCrossOrigin && isPost && hasActiveCredentialForm && !isTrustedFederated;
   let severity = "SAFE";
@@ -31,7 +29,7 @@ function createNetworkSecurityEvent(obs, hasActiveCredentialForm = false) {
   if (isTrustedFederated) {
     severity = "SAFE";
     eventType = "NETWORK_REQUEST_OBSERVED";
-    title = `Legitimate ${provider?.name || "Federated Service"} Request`;
+    title = `Legitimate approved provider Request`;
     description = `Authorized communication with trusted provider (${destHostname}).`;
   } else if (sensitiveSubmissionPattern) {
     severity = "CRITICAL";

@@ -14,7 +14,7 @@
 - ملفات بدء تشغيل Chrome: الـmanifest بيشير لملفات موجودة، وقارئ الفورم بيتحمّل قبل المستهلك.
 
 ## حالة سياسة القوائم اللي محتاجة قرار
-لو school.example موجود في allowlist وchild.school.example موجود في blocklist، افحصي child.school.example. السلوك الحالي: السماح يغلب. لو المطلوب في المشروع إن الحظر الصريح للابن يغلب، فدي فجوة قائمة وليست حالة نجاح للحماية.
+لو school.example في allowlist وchild.school.example في blocklist، الحظر الصريح للابن يكسب. اختبار test-policy-consistency بيتأكد إن الفحص ما بيرجعش SAFE.
 
 ## تجارب Chrome اليدوية — لم تنفّذ كجزء من التشغيل الآلي
 1. اعملي Reload للإضافة ثم Refresh للتاب. افتحي Teams وراجعي إن دليل Microsoft brand mismatch مش ظاهر.

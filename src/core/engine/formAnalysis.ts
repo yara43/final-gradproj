@@ -1,12 +1,12 @@
 import { DetectionSignal, FormAnalysisMetadata } from '../types';
-import { isTrustedFederatedProvider } from '../config/trustedProviders';
+import {approvedProviders} from '../config/loginPolicy';
 
 /**
  * Evaluates extracted DOM form metadata for credential harvesting, insecure HTTP, and rogue cross-origin endpoints
  */
 export function evaluateFormSecurity(
   pageUrl: string,
-  formMeta?: FormAnalysisMetadata | null
+  formMeta?: FormAnalysisMetadata | null, loginProviders: Record<string,string[]> = {}
 ): DetectionSignal[] {
   const signals: DetectionSignal[] = [];
   if (!formMeta) return signals;
@@ -18,6 +18,7 @@ export function evaluateFormSecurity(
     } catch { return null; }
   };
   const page = httpUrl(pageUrl) ?? httpUrl('https://' + pageUrl);
+  const approved=approvedProviders(page?.href,loginProviders);
   const pageHost = page?.hostname ?? '';
   const submissions = (formMeta.suspiciousForms || []).flatMap(form => {
     if (!form.hasPasswordField || form.hasHttpDestination === false || form.method.toUpperCase() === 'DIALOG') return [];
@@ -71,7 +72,7 @@ export function evaluateFormSecurity(
   // Distinguish legitimate federated login (OAuth/SSO/Stripe) vs rogue cross-origin drop point
   const rogueCrossOriginForms = submissions.filter(({destination}) =>
     page && destination.origin !== page.origin &&
-    !(destination.protocol === 'https:' && isTrustedFederatedProvider(destination.hostname).isTrusted));
+    !(destination.protocol === 'https:' && approved.includes(destination.origin)));
   if (rogueCrossOriginForms.length > 0) {
     signals.push({
       id: 'CROSS_ORIGIN_CREDENTIAL_HARVESTER',
@@ -80,7 +81,7 @@ export function evaluateFormSecurity(
       severity: 'CRITICAL',
       weight: 60,
       title: 'Cross-Origin Credential Form Action (Data Drop)',
-      description: 'The login form submits entered credentials to an unrelated external domain. This is a primary signature of credential harvesters.',
+      description: 'The form targets a different origin that is not approved for this page. Verify the destination before submitting.',
       confidence: 0.96,
       evidence: {
         pageHost,
@@ -99,7 +100,7 @@ export function evaluateFormSecurity(
   if (page && formMeta.hasPasswordInput) {
     for (const raw of formMeta.observedDestinations ?? []) {
       const dest = httpUrl(raw);
-      if (dest && (dest.protocol === 'http:' || (dest.origin !== page.origin && !isTrustedFederatedProvider(dest.hostname).isTrusted))) observed.add(dest.origin);
+      if (dest && (dest.protocol === 'http:' || (dest.origin !== page.origin && !approved.includes(dest.origin)))) observed.add(dest.origin);
     }
   }
   if (observed.size) {
