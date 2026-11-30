@@ -1,4 +1,4 @@
-import {approvedProviders} from '../config/loginPolicy.js';
+import { approvedProviders } from '../config/loginPolicy.js';
 function evaluateFormSecurity(pageUrl, formMeta, loginProviders = {}) {
   const signals = [];
   if (!formMeta) return signals;
@@ -11,7 +11,7 @@ function evaluateFormSecurity(pageUrl, formMeta, loginProviders = {}) {
     }
   };
   const page = httpUrl(pageUrl) ?? httpUrl("https://" + pageUrl);
-  const approved=approvedProviders(page?.href,loginProviders);
+  const approved = approvedProviders(page?.href, loginProviders);
   const pageHost = page?.hostname ?? "";
   const submissions = (formMeta.suspiciousForms || []).flatMap((form) => {
     if (!form.hasPasswordField || form.hasHttpDestination === false || form.method.toUpperCase() === "DIALOG") return [];

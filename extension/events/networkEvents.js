@@ -1,4 +1,4 @@
-import {approvedProviders,httpOrigin} from '../config/loginPolicy.js';
+import { approvedProviders, httpOrigin } from '../config/loginPolicy.js';
 function createNetworkSecurityEvent(obs, hasActiveCredentialForm = false, loginProviders = {}) {
   let pageHostname = "";
   let destHostname = "";
@@ -17,9 +17,9 @@ function createNetworkSecurityEvent(obs, hasActiveCredentialForm = false, loginP
   } catch {
     destHostname = obs.requestUrl.toLowerCase();
   }
-  const destOrigin=httpOrigin(obs.requestUrl);
-  const isCrossOrigin=!!destOrigin && pageOrigin!==destOrigin;
-  const isTrustedFederated=approvedProviders(pageOrigin,loginProviders).includes(destOrigin ?? '');
+  const destOrigin = httpOrigin(obs.requestUrl);
+  const isCrossOrigin = !!destOrigin && pageOrigin !== destOrigin;
+  const isTrustedFederated = approvedProviders(pageOrigin, loginProviders).includes(destOrigin ?? "");
   const isPost = obs.method.toUpperCase() === "POST";
   const sensitiveSubmissionPattern = isCrossOrigin && isPost && hasActiveCredentialForm && !isTrustedFederated;
   let severity = "SAFE";
