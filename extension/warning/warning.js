@@ -86,6 +86,11 @@ async function loadSignals() {
 
   const listContainer = document.getElementById('signalsList');
   listContainer.textContent = '';
+  if (analysis.tabnabbingReason) {
+    const notice = document.createElement('p');
+    notice.textContent = analysis.tabnabbingReason;
+    listContainer.appendChild(notice);
+  }
 
   if (!analysis.signals || analysis.signals.length === 0) {
     const emptyDiv = document.createElement('div');

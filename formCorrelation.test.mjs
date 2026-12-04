@@ -1,4 +1,4 @@
-
+﻿
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -34,7 +34,7 @@ function analyze(form, loginProviders = {}) {
 test('Same-origin login does not trigger cross-origin risk', () => {
   const result = analyze(baseForm);
 
-  assert.equal(result.score, 3);
+  assert.equal(result.score, 0);
   assert.equal(result.verdict, 'SAFE');
 });
 
@@ -56,7 +56,7 @@ test('Approved HTTPS provider does not trigger cross-origin risk', () => {
     'https://example.com': ['https://auth.example.org']
   });
 
-  assert.equal(result.score, 3);
+  assert.equal(result.score, 0);
   assert.equal(result.verdict, 'SAFE');
 });
 
@@ -103,7 +103,7 @@ test('Dialog form does not trigger destination risk', () => {
     hasHttpDestination: false
   });
 
-  assert.equal(result.score, 3);
+  assert.equal(result.score, 0);
   assert.equal(result.verdict, 'SAFE');
 });
 
@@ -118,3 +118,4 @@ test('Approved provider does not authorize another port', () => {
   assert.equal(result.score, 88);
   assert.equal(result.verdict, 'DANGEROUS');
 });
+

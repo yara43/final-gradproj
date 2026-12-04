@@ -59,7 +59,16 @@ function analyzePageSecurity(rawUrl, formMetadata, redirectData, customSettings,
   const typosquatResult = settings.enableTyposquatting ? analyzeTyposquatting(domain, settings.protectedBrands) : { signals: [], targetBrand: void 0, isLegitimateBrand: false };
   const pageTitle = formMetadata?.pageTitle || "";
   const visibleHeadings = socialMeta?.visibleHeadingsSample || [];
-  const brandEval = evaluateBrandImpersonation(domain, pageTitle, visibleHeadings, formMetadata, socialMeta);
+  const brandEval = evaluateBrandImpersonation(
+    domain,
+    pageTitle,
+    visibleHeadings,
+    formMetadata,
+    socialMeta,
+    void 0,
+    rawUrl,
+    settings.loginProviders
+  );
   const brandSignals = [];
   if (brandEval && !brandEval.isOfficial) {
     if (brandEval.isFreeHostingAbuse) {
@@ -74,6 +83,7 @@ function analyzePageSecurity(rawUrl, formMetadata, redirectData, customSettings,
         confidence: 0.98,
         evidence: {
           brand: brandEval.brand.name,
+          identityEvidence: brandEval.identityEvidence,
           freeHostingProvider: brandEval.freeHostingProvider,
           domain
         }
@@ -90,6 +100,7 @@ function analyzePageSecurity(rawUrl, formMetadata, redirectData, customSettings,
         confidence: 0.95,
         evidence: {
           brand: brandEval.brand.name,
+          identityEvidence: brandEval.identityEvidence,
           domain
         }
       });
@@ -242,7 +253,7 @@ function analyzePageSecurity(rawUrl, formMetadata, redirectData, customSettings,
     evidenceItems,
     timeline,
     reasons,
-    targetBrand: typosquatResult.targetBrand,
+    targetBrand: typosquatResult.isLegitimateBrand ? void 0 : typosquatResult.targetBrand,
     scanDurationMs: duration,
     features: {
       url: urlFeatures,

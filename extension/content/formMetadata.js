@@ -99,6 +99,33 @@ var PhishGuardFormMetadata = (() => {
   }
 
   // src/core/engine/formMetadata.ts
+  function collectCredentialIdentityLabels(doc, fields) {
+    const labels = new Set();
+    function add(element) {
+      if (!element || typeof element.closest !== 'function' ||
+          element.closest('[contenteditable], [hidden], [aria-hidden="true"]')) return;
+      const text = Array.from(element.childNodes).filter(node => node.nodeType === 3)
+        .map(node => node.textContent).join(' ').trim();
+      if (text && text.length <= 100) labels.add(text);
+    }
+    for (const field of Array.from(fields).slice(0, 12)) {
+      if (typeof field.closest !== 'function') continue;
+      const form = field.form;
+      const dialog = field.closest('dialog, [role="dialog"]');
+      const container = form ?? dialog;
+      for (const element of Array.from(field.labels ?? [])) add(element);
+      for (const element of [field, form, dialog]) {
+        const ids = element?.getAttribute?.('aria-labelledby')?.trim().split(/\s+/) ?? [];
+        for (const id of ids.slice(0, 4)) {
+          const root = element.getRootNode?.();
+          add(root?.getElementById?.(id) ?? doc.getElementById?.(id));
+        }
+      }
+      const headingScope = dialog && dialog.querySelectorAll('form').length <= 1 ? dialog : container;
+      for (const heading of Array.from(headingScope?.querySelectorAll('legend, h1, h2, h3, [role="heading"]') ?? []).slice(0, 6)) add(heading);
+    }
+    return [...labels].slice(0, 12);
+  }
   function extractDomMetadataFromDocument(doc, pageUrl, query = (selector) => doc.querySelectorAll(selector), includeExternalScripts = true) {
     const passwordInputs = Array.from(query('input[type="password"]'));
     const hasPasswordInput = passwordInputs.length > 0;
@@ -145,6 +172,8 @@ var PhishGuardFormMetadata = (() => {
       'name*="seed"',
       'name*="mnemonic"'
     ].map((attribute) => `input:not([type="hidden" i])[${attribute} i]`).join(", ")));
+    const creditCardFields = new Set(ccInputs);
+    const verificationFields = new Set(twoFaInputs);
     const forms = Array.from(query("form"));
     const page = parseHttpUrl(pageUrl);
     const base = doc.URL === "about:blank" ? parseHttpUrl(doc.querySelector("base[href]")?.getAttribute("href") ?? "", pageUrl)?.href : doc.baseURI;
@@ -153,6 +182,8 @@ var PhishGuardFormMetadata = (() => {
       const controls = Array.from(form.elements);
       const inputs = controls.filter((control) => control.tagName === "INPUT");
       const hasPasswordField = inputs.some((input) => input.type === "password");
+      const hasCreditCardField = inputs.some(input => creditCardFields.has(input));
+      const has2FAField = inputs.some(input => verificationFields.has(input));
       const identityLabels = hasPasswordField ? Array.from(form.querySelectorAll('legend,h1,h2,h3,button,label'))
         .filter(el => !el.closest('[contenteditable]')).slice(0,12)
         .map(el => Array.from(el.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join(' ').trim().slice(0,100)).filter(Boolean) : [];
@@ -173,27 +204,19 @@ var PhishGuardFormMetadata = (() => {
       }
       const entries = destinations.map(({ action, method }) => {
         const destination = method === "DIALOG" ? null : action?.trim() ? parseHttpUrl(action, base) : page;
-        
-return {
-  action: destination?.origin ?? "",
-  method,
-  isCrossOrigin: !!page && !!destination && page.origin !== destination.origin,
-  isInsecureHttp: destination?.protocol === "http:",
-  hasPasswordField,
-  hasCreditCardField: inputs.some(input => ccInputs.includes(input)),
-  has2FAField: inputs.some(input => twoFaInputs.includes(input)),
-  identityLabels,
-  inputCount: controls.filter((control) => control.matches("input, select, textarea")).length,
-  hiddenInputsCount,
-
-  hasHttpDestination: !!destination
-};
-});
-
-
-return [...new Map(entries.map((entry) => [JSON.stringify(entry), entry])).values()];
+        return {
+          action: destination?.origin ?? "",
+          method,
+          isCrossOrigin: !!page && !!destination && page.origin !== destination.origin,
+          isInsecureHttp: destination?.protocol === "http:",
+          hasPasswordField, hasCreditCardField, has2FAField, identityLabels,
+          inputCount: controls.filter((control) => control.matches("input, select, textarea")).length,
+          hiddenInputsCount,
+          hasHttpDestination: !!destination
+        };
+      });
+      return [...new Map(entries.map((entry) => [JSON.stringify(entry), entry])).values()];
     });
-
     const externalScripts = [];
     try {
       const scriptTags = includeExternalScripts ? Array.from(query("script[src]")) : [];
@@ -211,6 +234,7 @@ return [...new Map(entries.map((entry) => [JSON.stringify(entry), entry])).value
       hasSsnInput,
       hasEmailOrUserInput,
       has2FAInput: twoFaInputs.length > 0,
+      credentialIdentityLabels: collectCredentialIdentityLabels(doc, [...passwordInputs, ...twoFaInputs]),
       formsCount: forms.length,
       suspiciousForms,
       hasHiddenCredentialFields,

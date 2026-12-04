@@ -1,4 +1,5 @@
 import { approvedProviders, httpOrigin } from '../config/loginPolicy.js';
+import { sharedHost } from '../engine/brandIdentity.js';
 function correlateSecurityEvents(input) {
   const { tabId, url, domain, events, isBlocklisted, matchedBlocklistDomain } = input;
   const timestamp = Date.now();
@@ -42,7 +43,7 @@ function correlateSecurityEvents(input) {
   const scarewareEvents = events.filter((e) => e.type === "SCAREWARE_CUE_DETECTED");
   const officialBranding = brandingEvents.find((b) => b.isOfficialDomain);
   const impersonatedBranding = brandingEvents.find((b) => !b.isOfficialDomain);
-  const isFreeHostingHost = impersonatedBranding?.isFreeHostingProvider || /(\.netlify\.app|\.vercel\.app|\.firebaseapp\.com|\.web\.app|\.pages\.dev|\.workers\.dev|\.github\.io|\.gitlab\.io|\.render\.com|\.onrender\.com|\.surge\.sh|\.000webhostapp\.com)$/i.test(domain);
+  const isFreeHostingHost = impersonatedBranding?.isFreeHostingProvider || Boolean(sharedHost(domain));
   const hasLoginForm = formEvents.some((f) => f.hasPasswordField || f.formType === "LOGIN");
   const hasPaymentForm = formEvents.some((f) => f.hasCreditCardField || f.formType === "PAYMENT");
   const has2FAForm = formEvents.some((f) => f.has2FAField || f.formType === "VERIFICATION_2FA");
@@ -69,7 +70,7 @@ function correlateSecurityEvents(input) {
       url,
       domain,
       timestamp,
-      score: 2,
+      score: 0,
       severity: "SAFE",
       verdict: "SAFE",
       evidence: [{
@@ -251,7 +252,6 @@ function correlateSecurityEvents(input) {
     reasons.push("Navigation traversed an obfuscated multi-hop redirect chain.");
   }
   if (evidenceList.length === 0) {
-    calculatedScore = 3;
     reasons.push("No brand spoofing, credential harvesting, or deceptive behaviors were observed.");
   }
   const finalScore = Math.max(0, Math.min(100, Math.round(calculatedScore)));

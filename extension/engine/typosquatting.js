@@ -1,6 +1,36 @@
 import { sharedHost } from './brandIdentity.js';
 import { HOMOGLYPH_MAP } from '../config/rules.js';
 import { DEFAULT_PROTECTED_BRANDS } from '../config/brands.js';
+const COMPOUND_LOGIN_TERMS = /* @__PURE__ */ new Set([
+  "account",
+  "accountlogin",
+  "auth",
+  "billing",
+  "checkout",
+  "id",
+  "login",
+  "payment",
+  "portal",
+  "recover",
+  "security",
+  "secure",
+  "signin",
+  "support",
+  "update",
+  "validation",
+  "verification",
+  "verify",
+  "wallet"
+]);
+function hasEmbeddedBrand(tokens, brand, name) {
+  if (tokens.length > 1 && tokens.includes(name)) return true;
+  return tokens.some((token) => {
+    if (token.startsWith(name)) {
+      return COMPOUND_LOGIN_TERMS.has(token.slice(name.length)) || token !== name && brand.keywords.some((keyword) => keyword.toLowerCase() === token);
+    }
+    return token.endsWith(name) && COMPOUND_LOGIN_TERMS.has(token.slice(0, -name.length));
+  });
+}
 function normalizeVisualSubstitutions(text) {
   let normalized = "";
   let i = 0;
@@ -98,29 +128,27 @@ function analyzeTyposquatting(hostname, customBrands) {
         break;
       }
       const subTokens = rawSegment.split(/[-_]/);
-      for (const token of subTokens) {
-        const normToken = normalizeVisualSubstitutions(token);
-        if (normToken === brandName && token !== brandName) {
-          matchedBrand = brand;
-          signals.push({
-            id: `SIGNAL_HOMOGLYPH_TOKEN_${brand.id.toUpperCase()}`,
-            category: "TYPOSQUATTING",
-            type: "HOMOGLYPH_SUBSTITUTION",
-            severity: "CRITICAL",
-            weight: 60,
-            title: `Visual Homoglyph Token Impersonation (${brandDisplay})`,
-            description: `Token "${token}" within domain mimics protected brand "${brandDisplay}".`,
-            confidence: 0.95,
-            evidence: {
-              brand: brandDisplay,
-              spoofedToken: token,
-              normalized: normToken
-            }
-          });
-          break;
-        }
+      const spoofedToken = subTokens.find((token) => token !== brandName && normalizeVisualSubstitutions(token) === brandName);
+      if (spoofedToken) {
+        matchedBrand = brand;
+        signals.push({
+          id: `SIGNAL_HOMOGLYPH_TOKEN_${brand.id.toUpperCase()}`,
+          category: "TYPOSQUATTING",
+          type: "HOMOGLYPH_SUBSTITUTION",
+          severity: "CRITICAL",
+          weight: 60,
+          title: `Visual Homoglyph Token Impersonation (${brandDisplay})`,
+          description: `Token "${spoofedToken}" within domain mimics protected brand "${brandDisplay}".`,
+          confidence: 0.95,
+          evidence: {
+            brand: brandDisplay,
+            spoofedToken,
+            normalized: brandName
+          }
+        });
+        continue;
       }
-      if (rawSegment.includes(brandName) && rawSegment !== brandName) {
+      if (hasEmbeddedBrand(subTokens, brand, brandName)) {
         matchedBrand = brand;
         signals.push({
           id: `SIGNAL_EMBEDDED_BRAND_${brand.id.toUpperCase()}`,

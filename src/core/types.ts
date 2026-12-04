@@ -47,6 +47,7 @@ export interface ProtectedBrand {
 
 export interface FormAnalysisMetadata {
   observedDestinations?: string[];
+  credentialIdentityLabels?: string[];
   hasPasswordInput: boolean;
   hasCreditCardInput: boolean;
   hasSsnInput: boolean;
@@ -148,6 +149,7 @@ export interface SecurityTimelineEvent {
     | 'REDIRECT_CHAIN'
     | 'SOCIAL_ENGINEERING'
     | 'DOWNLOAD_CONTEXT'
+    | 'TABNABBING'
     | 'RISK_CALC'
     | 'ACTION';
   title: string;
