@@ -25,6 +25,7 @@ import {
   NetworkSecurityEvent
 } from './eventTypes';
 import {approvedProviders,httpOrigin} from '../config/loginPolicy';
+import { sharedHost } from '../engine/brandIdentity';
 
 export interface CorrelatorInput {
   tabId: number;
@@ -94,8 +95,7 @@ export function correlateSecurityEvents(input: CorrelatorInput): CorrelatedThrea
   const impersonatedBranding = brandingEvents.find(b => !b.isOfficialDomain);
   
   // Check if domain is a free hosting platform
-  const isFreeHostingHost = impersonatedBranding?.isFreeHostingProvider || 
-    /(\.netlify\.app|\.vercel\.app|\.firebaseapp\.com|\.web\.app|\.pages\.dev|\.workers\.dev|\.github\.io|\.gitlab\.io|\.render\.com|\.onrender\.com|\.surge\.sh|\.000webhostapp\.com)$/i.test(domain);
+  const isFreeHostingHost = impersonatedBranding?.isFreeHostingProvider || Boolean(sharedHost(domain));
 
   const hasLoginForm = formEvents.some(f => f.hasPasswordField || f.formType === 'LOGIN');
   const hasPaymentForm = formEvents.some(f => f.hasCreditCardField || f.formType === 'PAYMENT');
@@ -132,7 +132,7 @@ export function correlateSecurityEvents(input: CorrelatorInput): CorrelatedThrea
       url,
       domain,
       timestamp,
-      score: 2,
+      score: 0,
       severity: 'SAFE',
       verdict: 'SAFE',
       evidence: [{
@@ -364,7 +364,6 @@ export function correlateSecurityEvents(input: CorrelatorInput): CorrelatedThrea
 
   // Clean baseline if no suspicious indicators fired
   if (evidenceList.length === 0) {
-    calculatedScore = 3;
     reasons.push('No brand spoofing, credential harvesting, or deceptive behaviors were observed.');
   }
 

@@ -132,7 +132,7 @@ function setupListeners() {
   });
 
   // Blocklist add
-  document.getElementById('addBlocklistBtn').addEventListener('click', () => {
+  document.getElementById('addBlocklistBtn').addEventListener('click', async () => {
     const input = document.getElementById('blocklistInput');
     const val = input.value.trim().toLowerCase();
     if (val) {
@@ -140,8 +140,8 @@ function setupListeners() {
       if (!currentSettings.blocklist.includes(val)) {
         currentSettings.blocklist.push(val);
         input.value = '';
-        saveSettings();
-        loadSettings();
+        await saveSettings();
+        await loadSettings();
       }
     }
   });

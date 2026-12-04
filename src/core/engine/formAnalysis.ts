@@ -141,6 +141,34 @@ export function evaluateFormSecurity(
   return signals;
 }
 
+function collectCredentialIdentityLabels(doc: Document, fields: Iterable<HTMLInputElement>) {
+  const labels = new Set<string>();
+  function add(element: Element | null | undefined) {
+    if (!element || typeof element.closest !== 'function' ||
+        element.closest('[contenteditable], [hidden], [aria-hidden="true"]')) return;
+    const text = Array.from(element.childNodes).filter(node => node.nodeType === 3)
+      .map(node => node.textContent).join(' ').trim();
+    if (text && text.length <= 100) labels.add(text);
+  }
+  for (const field of Array.from(fields).slice(0, 12)) {
+    if (typeof field.closest !== 'function') continue;
+    const form = field.form;
+    const dialog = field.closest('dialog, [role="dialog"]');
+    const container = form ?? dialog;
+    for (const element of Array.from(field.labels ?? [])) add(element);
+    for (const element of [field, form, dialog]) {
+      const ids = element?.getAttribute?.('aria-labelledby')?.trim().split(/\s+/) ?? [];
+      for (const id of ids.slice(0, 4)) {
+        const root = element?.getRootNode() as Document | ShadowRoot | undefined;
+        add(root?.getElementById?.(id) ?? doc.getElementById?.(id));
+      }
+    }
+    const headingScope = dialog && dialog.querySelectorAll('form').length <= 1 ? dialog : container;
+    for (const heading of Array.from(headingScope?.querySelectorAll('legend, h1, h2, h3, [role="heading"]') ?? []).slice(0, 6)) add(heading);
+  }
+  return [...labels].slice(0, 12);
+}
+
 /**
  * Utility for content scripts or client-side simulator to safely extract DOM form features
  * WITHOUT capturing user input values, passwords, cookies, or secrets
@@ -235,6 +263,8 @@ export function extractDomMetadataFromDocument(doc: Document, windowOrigin: stri
     hasEmailOrUserInput,
     has2FAInput,
     formsCount: forms.length,
+    credentialIdentityLabels: collectCredentialIdentityLabels(doc,
+      doc.querySelectorAll<HTMLInputElement>('input[type="password"], input[autocomplete~="one-time-code"], input[name*="otp" i], input[name*="2fa" i]')),
     suspiciousForms,
     hasHiddenCredentialFields,
     hasExternalScriptSources: externalScripts,
