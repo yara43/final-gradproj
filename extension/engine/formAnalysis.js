@@ -1,4 +1,5 @@
 import { approvedProviders } from '../config/loginPolicy.js';
+import { extractDomMetadataFromDocument } from './formMetadata.js';
 function evaluateFormSecurity(pageUrl, formMeta, loginProviders = {}) {
   const signals = [];
   if (!formMeta) return signals;
@@ -42,7 +43,9 @@ function evaluateFormSecurity(pageUrl, formMeta, loginProviders = {}) {
       confidence: 0.9
     });
   }
-  const insecureForms = submissions.filter(({ destination }) => destination.protocol === "http:");
+  const insecureForms = submissions.filter(
+    ({ destination }) => destination.protocol === "http:"
+  );
   if (insecureForms.length > 0) {
     signals.push({
       id: "SIGNAL_INSECURE_FORM_ACTION",
@@ -53,10 +56,14 @@ function evaluateFormSecurity(pageUrl, formMeta, loginProviders = {}) {
       title: "Form Submits Credentials Over Insecure HTTP",
       description: "Form submission endpoint uses unencrypted HTTP protocol. Entered data can be intercepted by network eavesdroppers.",
       confidence: 0.95,
-      evidence: { insecureFormsCount: insecureForms.length }
+      evidence: {
+        insecureFormsCount: insecureForms.length
+      }
     });
   }
-  const rogueCrossOriginForms = submissions.filter(({ destination }) => page && destination.origin !== page.origin && !(destination.protocol === "https:" && approved.includes(destination.origin)));
+  const rogueCrossOriginForms = submissions.filter(
+    ({ destination }) => page && destination.origin !== page.origin && !(destination.protocol === "https:" && approved.includes(destination.origin))
+  );
   if (rogueCrossOriginForms.length > 0) {
     signals.push({
       id: "CROSS_ORIGIN_CREDENTIAL_HARVESTER",
@@ -69,11 +76,19 @@ function evaluateFormSecurity(pageUrl, formMeta, loginProviders = {}) {
       confidence: 0.96,
       evidence: {
         pageHost,
-        crossOriginActions: [...new Set(rogueCrossOriginForms.map(({ destination }) => destination.origin))]
+        crossOriginActions: [
+          ...new Set(
+            rogueCrossOriginForms.map(
+              ({ destination }) => destination.origin
+            )
+          )
+        ]
       }
     });
   }
-  if (submissions.some(({ form }) => form.method.toUpperCase() === "GET")) {
+  if (submissions.some(
+    ({ form }) => form.method.toUpperCase() === "GET"
+  )) {
     signals.push({
       id: "SIGNAL_PASSWORD_FORM_GET",
       category: "DOM_SECURITY",
@@ -89,11 +104,15 @@ function evaluateFormSecurity(pageUrl, formMeta, loginProviders = {}) {
   if (page && formMeta.hasPasswordInput) {
     for (const raw of formMeta.observedDestinations ?? []) {
       const dest = httpUrl(raw);
-      if (dest && (dest.protocol === "http:" || dest.origin !== page.origin && !approved.includes(dest.origin))) observed.add(dest.origin);
+      if (dest && (dest.protocol === "http:" || dest.origin !== page.origin && !approved.includes(dest.origin))) {
+        observed.add(dest.origin);
+      }
     }
   }
   if (observed.size) {
-    const insecure = [...observed].some((o) => o.startsWith("http:"));
+    const insecure = [...observed].some(
+      (o) => o.startsWith("http:")
+    );
     signals.push({
       id: "SIGNAL_POTENTIAL_JS_CREDENTIAL_SUBMISSION",
       category: "DOM_SECURITY",
@@ -103,7 +122,9 @@ function evaluateFormSecurity(pageUrl, formMeta, loginProviders = {}) {
       confidence: 0.55,
       title: "Unexpected request while a password form was present",
       description: "This request may be unrelated to the form; its contents were not inspected.",
-      evidence: { destinations: [...observed] }
+      evidence: {
+        destinations: [...observed]
+      }
     });
   }
   if (formMeta.hasHiddenCredentialFields) {
@@ -131,117 +152,6 @@ function evaluateFormSecurity(pageUrl, formMeta, loginProviders = {}) {
     });
   }
   return signals;
-}
-function collectCredentialIdentityLabels(doc, fields) {
-  const labels = /* @__PURE__ */ new Set();
-  function add(element) {
-    if (!element || typeof element.closest !== "function" || element.closest('[contenteditable], [hidden], [aria-hidden="true"]')) return;
-    const text = Array.from(element.childNodes).filter((node) => node.nodeType === 3).map((node) => node.textContent).join(" ").trim();
-    if (text && text.length <= 100) labels.add(text);
-  }
-  for (const field of Array.from(fields).slice(0, 12)) {
-    if (typeof field.closest !== "function") continue;
-    const form = field.form;
-    const dialog = field.closest('dialog, [role="dialog"]');
-    const container = form ?? dialog;
-    for (const element of Array.from(field.labels ?? [])) add(element);
-    for (const element of [field, form, dialog]) {
-      const ids = element?.getAttribute?.("aria-labelledby")?.trim().split(/\s+/) ?? [];
-      for (const id of ids.slice(0, 4)) {
-        const root = element?.getRootNode();
-        add(root?.getElementById?.(id) ?? doc.getElementById?.(id));
-      }
-    }
-    const headingScope = dialog && dialog.querySelectorAll("form").length <= 1 ? dialog : container;
-    for (const heading of Array.from(headingScope?.querySelectorAll('legend, h1, h2, h3, [role="heading"]') ?? []).slice(0, 6)) add(heading);
-  }
-  return [...labels].slice(0, 12);
-}
-function extractDomMetadataFromDocument(doc, windowOrigin) {
-  const passwordInputs = doc.querySelectorAll('input[type="password"]');
-  const hasPasswordInput = passwordInputs.length > 0;
-  const emailOrUserInputs = doc.querySelectorAll(
-    'input[type="email"], input[name*="user" i], input[name*="login" i], input[id*="user" i], input[id*="login" i], input[autocomplete="username"], input[autocomplete="email"]'
-  );
-  const hasEmailOrUserInput = emailOrUserInputs.length > 0;
-  const ccInputs = doc.querySelectorAll(
-    'input[name*="card" i], input[name*="cc-" i], input[name*="cvv" i], input[id*="card" i], input[autocomplete*="cc-" i]'
-  );
-  const hasCreditCardInput = ccInputs.length > 0;
-  const ssnInputs = doc.querySelectorAll(
-    'input[name*="ssn" i], input[name*="social-security" i], input[id*="ssn" i]'
-  );
-  const hasSsnInput = ssnInputs.length > 0;
-  const twoFaInputs = doc.querySelectorAll(
-    'input[name*="otp" i], input[name*="2fa" i], input[name*="token" i], input[id*="otp" i], input[id*="2fa" i], input[name*="seed" i], input[name*="mnemonic" i]'
-  );
-  const has2FAInput = twoFaInputs.length > 0;
-  const forms = Array.from(doc.querySelectorAll("form"));
-  let hasHiddenCredentialFields = false;
-  let currentHost = "";
-  try {
-    currentHost = new URL(windowOrigin).hostname.toLowerCase();
-  } catch {
-    currentHost = windowOrigin.toLowerCase();
-  }
-  const suspiciousForms = forms.map((form) => {
-    const rawAction = form.getAttribute("action") || "";
-    let isCrossOrigin = false;
-    let isInsecureHttp = false;
-    if (rawAction && !rawAction.startsWith("javascript:") && !rawAction.startsWith("#")) {
-      try {
-        const actionUrl = new URL(rawAction, windowOrigin);
-        const actionHost = actionUrl.hostname.toLowerCase();
-        isCrossOrigin = actionHost !== currentHost && !actionHost.endsWith("." + currentHost);
-        isInsecureHttp = actionUrl.protocol === "http:";
-      } catch {
-      }
-    }
-    const formPasswordFields = form.querySelectorAll('input[type="password"]');
-    const hiddenInputs = form.querySelectorAll('input[type="hidden"]');
-    if (formPasswordFields.length > 0 && hiddenInputs.length > 5) {
-      hasHiddenCredentialFields = true;
-    }
-    return {
-      action: rawAction,
-      method: (form.getAttribute("method") || "GET").toUpperCase(),
-      isCrossOrigin,
-      isInsecureHttp,
-      hasCreditCardField: !!form.querySelector('input[autocomplete^="cc-"],input[name*="card" i]'),
-      has2FAField: !!form.querySelector('input[autocomplete="one-time-code"], input[name*="otp" i], input[name*="2fa" i]'),
-      identityLabels: Array.from(form.querySelectorAll("legend,h1,h2,h3,button,label")).slice(0, 12).filter((el) => !el.closest("[contenteditable]")).map((el) => Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.textContent).join(" ").trim().slice(0, 100)).filter(Boolean),
-      hasPasswordField: formPasswordFields.length > 0,
-      inputCount: form.querySelectorAll("input, select, textarea").length,
-      hiddenInputsCount: hiddenInputs.length
-    };
-  });
-  const externalScripts = [];
-  try {
-    const scriptTags = Array.from(doc.querySelectorAll("script[src]"));
-    for (const s of scriptTags.slice(0, 10)) {
-      const src = s.getAttribute("src");
-      if (src && src.startsWith("http")) {
-        externalScripts.push(src);
-      }
-    }
-  } catch {
-  }
-  return {
-    hasPasswordInput,
-    hasCreditCardInput,
-    hasSsnInput,
-    hasEmailOrUserInput,
-    has2FAInput,
-    formsCount: forms.length,
-    credentialIdentityLabels: collectCredentialIdentityLabels(
-      doc,
-      doc.querySelectorAll('input[type="password"], input[autocomplete~="one-time-code"], input[name*="otp" i], input[name*="2fa" i]')
-    ),
-    suspiciousForms,
-    hasHiddenCredentialFields,
-    hasExternalScriptSources: externalScripts,
-    pageTitle: doc.title
-  };
 }
 export {
   evaluateFormSecurity,
