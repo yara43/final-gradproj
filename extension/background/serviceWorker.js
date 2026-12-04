@@ -1,10 +1,13 @@
 import {inspectFrame} from './loginFrameInspector.js';
 import { analyzePageSecurity } from '../engine/riskScoring.js';
+import { finalizeSecurityTimeline } from '../engine/timeline.js';
 import { DEFAULT_SETTINGS } from '../config/rules.js';
 import { globalEventStore } from '../events/eventStore.js';
 import { createNetworkSecurityEvent } from '../events/networkEvents.js';
 import { createPageBrandingEvent } from '../events/pageEvents.js';
+import { createFormSecurityEvent } from '../events/formEvents.js';
 import { parseHttpUrl } from '../engine/formDestinations.js';
+import { createTabnabbingTracker } from './tabnabbingTracker.js';
 import { createNavigationSecurityEvent } from '../events/navigationEvents.js';
 import { createDownloadSecurityEvent } from '../events/downloadEvents.js';
 import { correlateSecurityEvents } from '../events/eventCorrelator.js';
@@ -15,6 +18,11 @@ const tabScanResults = new Map();
 const tabRedirectHistory = new Map();
 const tabDownloadContexts = new Map();
 const tabDomMetadata = new Map();
+const tabDocuments = new Map();
+const tabnabbing = createTabnabbingTracker(chrome.storage.session);
+const activationScans = new Map();
+const activeTabsByWindow = new Map();
+const tabWindows = new Map();
 const dismissedWarnings = new Set(); // Temporarily bypassed domains in current session
 
 /**
@@ -107,6 +115,7 @@ async function performTabScan(tabId, url, formMetadata = null, socialMeta = null
     return null;
   }
 
+  const navigation = tabDocuments.get(tabId);
   const settings = await getSettings();
   const redirectData = tabRedirectHistory.get(tabId) || {
     initialUrl: url,
@@ -132,19 +141,66 @@ async function performTabScan(tabId, url, formMetadata = null, socialMeta = null
   }
 
   const analysis = analyzePageSecurity(url, formMetadata, redirectData, settings, socialMeta, downloadContext);
+  const brandEvent = formMetadata && createPageBrandingEvent({
+    tabId, url, title: formMetadata.pageTitle, formMetadata,
+    headings: socialMeta?.visibleHeadingsSample, loginProviders: settings.loginProviders
+  });
+  if (brandEvent && cached?.url === url && !cached.brandEvent) {
+    cached.brandEvent = brandEvent;
+    globalEventStore.recordEvent(brandEvent);
+  }
   const correlated = correlateSecurityEvents({
     tabId, url, domain: analysis.domain,
-    events: [...tabEvents.filter(event => !['CREDENTIAL_SUBMISSION_PATTERN','BRAND_IDENTITY_DETECTED','DOMAIN_MISMATCH_DETECTED','FREE_HOSTING_DETECTED'].includes(event.type)), ...(cached?.url === url && cached.brandEvent ? [cached.brandEvent] : [])],
-    loginProviders:settings.loginProviders,
+    events: [
+      ...tabEvents.filter(event => ![
+        'CREDENTIAL_SUBMISSION_PATTERN', 'BRAND_IDENTITY_DETECTED', 'DOMAIN_MISMATCH_DETECTED', 'FREE_HOSTING_DETECTED'
+      ].includes(event.type)),
+      ...(brandEvent ? [brandEvent] : []),
+      ...(settings.enableDomAnalysis &&
+    cached?.url === url &&
+    (!navigation || cached.documentId === navigation.documentId)
+  ? (cached.formEvents ?? [])
+  : [])
+    ],
+    loginProviders: settings.loginProviders,
     ...analysis.features?.reputation
   });
 
-  if (settings.protectionEnabled && correlated.score > analysis.score) {
+  const correlationRaisedScore = settings.protectionEnabled && correlated.score > analysis.score;
+  if (correlationRaisedScore) {
     analysis.score = correlated.score;
     analysis.verdict = correlated.verdict;
     analysis.severity = correlated.severity;
   }
 
+  const sessionDismissed = await getSessionData('dismissed_domains') || [];
+  const isDismissed = dismissedWarnings.has(analysis.domain) || sessionDismissed.includes(analysis.domain.toLowerCase());
+  if (tabDocuments.get(tabId) !== navigation) return null;
+  const hasUrlPhishingEvidence = analysis.features?.reputation?.isBlocklisted ||
+    analysis.signals.some(({ id }) => id === 'SIGNAL_KNOWN_MALICIOUS_REPUTATION' ||
+      id === 'SIGNAL_USERINFO_SPOOF' || id.startsWith('SIGNAL_HOMOGLYPH_') ||
+      id.startsWith('SIGNAL_TYPOSQUAT_D1_'));
+  let timelineTabChange;
+  if (settings.protectionEnabled && !isDismissed) {
+    const change = await tabnabbing.read(tabId).catch(() => null);
+    if (tabDocuments.get(tabId) !== navigation) return null;
+    if (change?.url === url && (hasUrlPhishingEvidence || change.observedAway || change.clientRedirect)) {
+      const message = `While you were away, this tab switched from ${change.from} to ${change.to}.`;
+      analysis.tabnabbingReason = hasUrlPhishingEvidence
+        ? `${message} The new address shows signs of phishing.`
+        : `${message} Verify the new address before entering sensitive information.`;
+      analysis.tabnabbingConfirmedRisk = Boolean(hasUrlPhishingEvidence);
+      timelineTabChange = {
+        timestamp: change.observedAt ?? Date.now(),
+        description: analysis.tabnabbingReason,
+        phishingEvidence: analysis.tabnabbingConfirmedRisk
+      };
+    }
+  }
+
+  analysis.timeline = finalizeSecurityTimeline(analysis,
+    correlationRaisedScore ? correlated.reasons[0] ?? 'Related security evidence increased the assessment.' : undefined,
+    timelineTabChange);
   tabScanResults.set(tabId, analysis);
   try {await chrome.tabs.sendMessage(tabId,{type:'LOGIN_PAGE_RISK',page:url,highRisk:analysis.score>=60});} catch { /* no content script */ }
   await setSessionData(`tab_${tabId}`, analysis);
@@ -156,9 +212,9 @@ async function performTabScan(tabId, url, formMetadata = null, socialMeta = null
   await recordScanHistory(analysis);
 
   // Check if warning interstitial is required
-  const sessionDismissed = await getSessionData('dismissed_domains') || [];
-  const isDismissed = dismissedWarnings.has(analysis.domain) || sessionDismissed.includes(analysis.domain.toLowerCase());
-  if (analysis.score >= settings.warningThreshold && !isDismissed && settings.protectionEnabled) {
+  if (tabDocuments.get(tabId) !== navigation) return null;
+  if ((analysis.tabnabbingReason || analysis.score >= settings.warningThreshold) &&
+      !isDismissed && settings.protectionEnabled) {
     const warningUrl = chrome.runtime.getURL(
       `warning/warning.html?url=${encodeURIComponent(url)}&score=${analysis.score}&verdict=${analysis.verdict}&domain=${encodeURIComponent(analysis.domain)}`
     );
@@ -173,15 +229,16 @@ async function performTabScan(tabId, url, formMetadata = null, socialMeta = null
       // Content script may not be initialized yet
     }
 
-    // If score meets or exceeds blockThreshold, navigate to warning interstitial
-    // If score meets or exceeds blockThreshold, navigate to warning interstitial
+    // Tabnabbing alone triggers an advisory. The score still controls blocking.
     if (analysis.score >= settings.blockThreshold) {
       await setSessionData(`warning_${tabId}`, {
         ...analysis,
         url
       });
 
-      chrome.tabs.update(tabId, { url: warningUrl });
+      if (tabDocuments.get(tabId) === navigation) {
+        try { await chrome.tabs.update(tabId, { url: warningUrl }); } catch { /* Tab closed */ }
+      }
     }
   }
 
@@ -284,6 +341,24 @@ chrome.webNavigation.onCommitted.addListener((details) => {
   if (details.frameId !== 0) return;
   void chrome.storage.session.remove(focusKey(details.tabId)).catch(()=>{});
   const tabId = details.tabId;
+  const navigation = { url: details.url, documentId: details.documentId };
+  tabDocuments.set(tabId, navigation);
+  const trackedActive = activeTabsByWindow.get(tabWindows.get(tabId));
+  const activity = trackedActive == null
+    ? chrome.tabs.get(tabId).then(tab => tab?.active !== false).catch(() => true)
+    : Promise.resolve(trackedActive === tabId);
+  const qualifiers = details.transitionQualifiers ?? [];
+  const observation = activity.then(active => {
+    if (tabDocuments.get(tabId) !== navigation) return;
+    return tabnabbing.observe(tabId, {
+      url: details.url,
+      active,
+      clientRedirect: qualifiers.includes('client_redirect'),
+      userNavigation: details.transitionType === 'typed' || qualifiers.includes('from_address_bar') ||
+        qualifiers.includes('forward_back')
+    });
+  }).catch(() => {});
+  navigation.observation = observation;
   const isRedirect = details.transitionQualifiers && (
     details.transitionQualifiers.includes('server_redirect') ||
     details.transitionQualifiers.includes('client_redirect')
@@ -291,7 +366,9 @@ chrome.webNavigation.onCommitted.addListener((details) => {
 
   let history = tabRedirectHistory.get(tabId);
   if (isRedirect && history) {
-    history.hops.push({ url: details.url, timestamp: Date.now() });
+    if (history.finalUrl !== details.url) {
+      history.hops.push({ url: details.url, timestamp: Date.now() });
+    }
     history.hopCount = history.hops.length;
     history.finalUrl = details.url;
     history.lastUpdated = Date.now();
@@ -313,7 +390,9 @@ chrome.webNavigation.onCommitted.addListener((details) => {
     globalEventStore.recordEvent(navEvent);
   }
 
-  performTabScan(details.tabId, details.url);
+  void observation.then(() => {
+    if (tabDocuments.get(tabId) === navigation) return performTabScan(tabId, details.url);
+  }).catch(() => {});
 });
 
 /**
@@ -365,28 +444,40 @@ if (chrome.downloads && chrome.downloads.onCreated) {
 /**
  * Tab Activation & Removal Listeners
  */
-chrome.tabs.onActivated.addListener(async (activeInfo) => {
-  const result = tabScanResults.get(activeInfo.tabId);
-  if (result) {
-    updateBadge(activeInfo.tabId, result.verdict, result.score);
-  } else {
-    try {
-      const tab = await chrome.tabs.get(activeInfo.tabId);
-      if (tab && tab.url) {
-        performTabScan(tab.id, tab.url);
-      }
-    } catch {
-      // Tab may be closed or restricted
-    }
+chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
+  const previousTabId = activeTabsByWindow.get(windowId);
+  if (previousTabId != null && previousTabId !== tabId) {
+    void tabnabbing.leave(previousTabId).catch(() => {});
   }
+  activeTabsByWindow.set(windowId, tabId);
+  tabWindows.set(tabId, windowId);
+
+  const scan = (async () => {
+    const tab = await chrome.tabs.get(tabId);
+    if (!tab?.url || activeTabsByWindow.get(windowId) !== tabId) return;
+    await tabnabbing.returnTo(tabId, tab.url);
+    return performTabScan(tabId, tab.url);
+  })().catch(() => {});
+  activationScans.set(tabId, scan);
+  void scan.then(() => {
+    if (activationScans.get(tabId) === scan) activationScans.delete(tabId);
+  });
+  return scan;
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+  const windowId = tabWindows.get(tabId);
+  if (activeTabsByWindow.get(windowId) === tabId) activeTabsByWindow.delete(windowId);
+  tabWindows.delete(tabId);
+  activationScans.delete(tabId);
+  void tabnabbing.remove(tabId).catch(() => {});
+  void chrome.storage.session.remove(`tab_${tabId}`).catch(() => {});
   void chrome.storage.session.remove(focusKey(tabId)).catch(()=>{});
   tabScanResults.delete(tabId);
   tabRedirectHistory.delete(tabId);
   tabDownloadContexts.delete(tabId);
   tabDomMetadata.delete(tabId);
+  tabDocuments.delete(tabId);
   globalEventStore.clearTab(tabId);
 });
 
@@ -394,6 +485,14 @@ chrome.tabs.onRemoved.addListener((tabId) => {
  * Message Dispatcher for Content Scripts and Extension Popups
  */
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.type === 'PHISHGUARD_TAB_HIDDEN') {
+    const tabId = sender.tab?.id;
+    const page = parseHttpUrl(sender.url);
+    if (tabId == null || sender.frameId !== 0 || !page) return false;
+    if (sender.tab.windowId != null) tabWindows.set(tabId, sender.tab.windowId);
+    void tabnabbing.leave(tabId, page.origin).then(() => sendResponse({ saved: true }), () => sendResponse({ saved: false }));
+    return true;
+  }
   if (message.type === 'LOGIN_CONTEXT' && sender.tab?.id != null) {
     getSettings().then(async settings=>{
       const info=inspectFrame(sender,settings);
@@ -417,15 +516,49 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const tabId = sender.tab?.id;
     const url = sender.url || message.url;
     if (tabId != null && url && sender.frameId === 0 && message.formMetadata) {
+      if (sender.tab.windowId != null) {
+        const windowId = sender.tab.windowId;
+        tabWindows.set(tabId, windowId);
+        if (sender.tab.active === true && !activeTabsByWindow.has(windowId)) {
+          activeTabsByWindow.set(windowId, tabId);
+        }
+      }
       const { formMetadata, socialMeta } = message;
-      
-      const brandEvent = createPageBrandingEvent({
-        tabId, url, title: formMetadata.pageTitle, formMetadata, headings: socialMeta?.visibleHeadingsSample
-      });
-      tabDomMetadata.set(tabId, { url, documentId: sender.documentId, formMetadata, socialMeta, brandEvent });
-      if (brandEvent) globalEventStore.recordEvent(brandEvent);
+      const currentDocument = tabDocuments.get(tabId);
+      if (currentDocument?.documentId && sender.documentId && currentDocument.documentId !== sender.documentId) {
+        sendResponse({ success: false });
+        return false;
+      }
+      if (!tabDocuments.has(tabId)) {
+        const observation = sender.tab.active !== false
+          ? tabnabbing.observe(tabId, { url, active: true }).catch(() => {})
+          : Promise.resolve();
+        tabDocuments.set(tabId, { url, documentId: sender.documentId, observation });
+      }
+      const observation = tabDocuments.get(tabId).observation;
 
-      performTabScan(tabId, url, formMetadata, socialMeta).then(result => {
+      const formEvents = (formMetadata.suspiciousForms ?? [])
+  .filter(form =>
+    form.hasPasswordField ||
+    form.hasCreditCardField ||
+    form.has2FAField
+  )
+  .map(form => createFormSecurityEvent({
+    tabId,
+    pageUrl: url,
+    action: form.action ?? '',
+    method: form.method,
+    hasPasswordField: Boolean(form.hasPasswordField),
+    hasCreditCardField: Boolean(form.hasCreditCardField),
+    has2FAField: Boolean(form.has2FAField),
+    hasEmailOrUserField: false,
+    inputCount: form.inputCount,
+    hiddenFieldCount: form.hiddenInputsCount,
+    hasHttpDestination: form.hasHttpDestination
+  }));
+      tabDomMetadata.set(tabId, { url, documentId: sender.documentId, formMetadata, socialMeta, formEvents });
+
+      Promise.resolve(observation).then(() => performTabScan(tabId, url, formMetadata, socialMeta)).then(result => {
         sendResponse({ success: true, result });
       }).catch(() => sendResponse({ success: false }));
       return true; // async response
@@ -435,34 +568,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // 2. Popup Requests Current Tab Analysis
   if (message.type === 'GET_CURRENT_ANALYSIS') {
     const tabId = message.tabId;
-    const inMemoryResult = tabScanResults.get(tabId);
-    if (inMemoryResult) {
-      sendResponse({ result: inMemoryResult });
-      return false;
-    }
-
-    // Check storage session or scan active tab directly
     (async () => {
-      const sessionResult = await getSessionData(`tab_${tabId}`);
-      if (sessionResult) {
-        tabScanResults.set(tabId, sessionResult);
-        sendResponse({ result: sessionResult });
-        return;
+      await activationScans.get(tabId);
+      const tab = await chrome.tabs.get(tabId);
+      const cached = tabScanResults.get(tabId) ?? await getSessionData(`tab_${tabId}`);
+      if (cached?.url === tab?.url || tab?.url?.startsWith(chrome.runtime.getURL('warning/warning.html'))) {
+        return cached;
       }
-
-      try {
-        const tab = await chrome.tabs.get(tabId);
-        if (tab && tab.url) {
-          const freshScan = await performTabScan(tab.id, tab.url);
-          sendResponse({ result: freshScan });
-          return;
-        }
-      } catch {
-        // Tab may have closed
-      }
-
-      sendResponse({ result: null });
-    })();
+      return tab?.url ? performTabScan(tabId, tab.url) : null;
+    })().then(result => sendResponse({ result }), () => sendResponse({ result: null }));
 
     return true; // async response
   }

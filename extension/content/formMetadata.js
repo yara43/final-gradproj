@@ -173,19 +173,27 @@ var PhishGuardFormMetadata = (() => {
       }
       const entries = destinations.map(({ action, method }) => {
         const destination = method === "DIALOG" ? null : action?.trim() ? parseHttpUrl(action, base) : page;
-        return {
-          action: destination?.origin ?? "",
-          method,
-          isCrossOrigin: !!page && !!destination && page.origin !== destination.origin,
-          isInsecureHttp: destination?.protocol === "http:",
-          hasPasswordField, identityLabels,
-          inputCount: controls.filter((control) => control.matches("input, select, textarea")).length,
-          hiddenInputsCount,
-          hasHttpDestination: !!destination
-        };
-      });
-      return [...new Map(entries.map((entry) => [JSON.stringify(entry), entry])).values()];
+        
+return {
+  action: destination?.origin ?? "",
+  method,
+  isCrossOrigin: !!page && !!destination && page.origin !== destination.origin,
+  isInsecureHttp: destination?.protocol === "http:",
+  hasPasswordField,
+  hasCreditCardField: inputs.some(input => ccInputs.includes(input)),
+  has2FAField: inputs.some(input => twoFaInputs.includes(input)),
+  identityLabels,
+  inputCount: controls.filter((control) => control.matches("input, select, textarea")).length,
+  hiddenInputsCount,
+
+  hasHttpDestination: !!destination
+};
+});
+
+
+return [...new Map(entries.map((entry) => [JSON.stringify(entry), entry])).values()];
     });
+
     const externalScripts = [];
     try {
       const scriptTags = includeExternalScripts ? Array.from(query("script[src]")) : [];

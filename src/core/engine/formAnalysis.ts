@@ -1,30 +1,56 @@
+
 import { DetectionSignal, FormAnalysisMetadata } from '../types';
-import {approvedProviders} from '../config/loginPolicy';
+import { approvedProviders } from '../config/loginPolicy';
+import { extractDomMetadataFromDocument } from './formMetadata';
+
+export { extractDomMetadataFromDocument };
 
 /**
- * Evaluates extracted DOM form metadata for credential harvesting, insecure HTTP, and rogue cross-origin endpoints
+ * Evaluates extracted DOM form metadata for credential harvesting,
+ * insecure HTTP, and rogue cross-origin endpoints.
  */
 export function evaluateFormSecurity(
   pageUrl: string,
-  formMeta?: FormAnalysisMetadata | null, loginProviders: Record<string,string[]> = {}
+  formMeta?: FormAnalysisMetadata | null,
+  loginProviders: Record<string, string[]> = {}
 ): DetectionSignal[] {
+
   const signals: DetectionSignal[] = [];
+
   if (!formMeta) return signals;
 
   const httpUrl = (value: string, base?: string) => {
     try {
       const url = new URL(value, base);
-      return ['http:', 'https:'].includes(url.protocol) ? url : null;
-    } catch { return null; }
+      return ['http:', 'https:'].includes(url.protocol)
+        ? url
+        : null;
+    } catch {
+      return null;
+    }
   };
+
   const page = httpUrl(pageUrl) ?? httpUrl('https://' + pageUrl);
-  const approved=approvedProviders(page?.href,loginProviders);
+
+  const approved = approvedProviders(page?.href, loginProviders);
+
   const pageHost = page?.hostname ?? '';
+
   const submissions = (formMeta.suspiciousForms || []).flatMap(form => {
-    if (!form.hasPasswordField || form.hasHttpDestination === false || form.method.toUpperCase() === 'DIALOG') return [];
+
+    if (
+      !form.hasPasswordField ||
+      form.hasHttpDestination === false ||
+      form.method.toUpperCase() === 'DIALOG'
+    ) return [];
+
     const destination = httpUrl(form.action, page?.href);
-    return destination ? [{form, destination}] : [];
+
+    return destination ? [{ form, destination }] : [];
   });
+
+  // 1. Credential / Password Entry Field
+
   if (formMeta.hasPasswordInput) {
     signals.push({
       id: 'SIGNAL_PASSWORD_INPUT_PRESENT',
@@ -39,6 +65,7 @@ export function evaluateFormSecurity(
   }
 
   // 2. Financial / Identity Data Collection
+
   if (formMeta.hasCreditCardInput || formMeta.hasSsnInput) {
     signals.push({
       id: 'SIGNAL_FINANCIAL_INPUT_PRESENT',
@@ -52,8 +79,12 @@ export function evaluateFormSecurity(
     });
   }
 
-  // 3. Insecure Form Action (Submitting to unencrypted HTTP)
-  const insecureForms = submissions.filter(({destination}) => destination.protocol === "http:");
+  // 3. Insecure Form Action
+
+  const insecureForms = submissions.filter(
+    ({ destination }) => destination.protocol === 'http:'
+  );
+
   if (insecureForms.length > 0) {
     signals.push({
       id: 'SIGNAL_INSECURE_FORM_ACTION',
@@ -64,15 +95,24 @@ export function evaluateFormSecurity(
       title: 'Form Submits Credentials Over Insecure HTTP',
       description: 'Form submission endpoint uses unencrypted HTTP protocol. Entered data can be intercepted by network eavesdroppers.',
       confidence: 0.95,
-      evidence: { insecureFormsCount: insecureForms.length }
+      evidence: {
+        insecureFormsCount: insecureForms.length
+      }
     });
   }
 
-  // 4. Cross-Origin Form Action with Password Field (Credential Exfiltration Dropper)
-  // Distinguish legitimate federated login (OAuth/SSO/Stripe) vs rogue cross-origin drop point
-  const rogueCrossOriginForms = submissions.filter(({destination}) =>
-    page && destination.origin !== page.origin &&
-    !(destination.protocol === 'https:' && approved.includes(destination.origin)));
+  // 4. Cross-Origin Credential Form Action
+
+  const rogueCrossOriginForms = submissions.filter(
+    ({ destination }) =>
+      page &&
+      destination.origin !== page.origin &&
+      !(
+        destination.protocol === 'https:' &&
+        approved.includes(destination.origin)
+      )
+  );
+
   if (rogueCrossOriginForms.length > 0) {
     signals.push({
       id: 'CROSS_ORIGIN_CREDENTIAL_HARVESTER',
@@ -85,32 +125,84 @@ export function evaluateFormSecurity(
       confidence: 0.96,
       evidence: {
         pageHost,
-        crossOriginActions: [...new Set(rogueCrossOriginForms.map(({destination}) => destination.origin))]
+        crossOriginActions: [
+          ...new Set(
+            rogueCrossOriginForms.map(
+              ({ destination }) => destination.origin
+            )
+          )
+        ]
       }
     });
   }
 
-  // 5. Excessive Hidden Input Fields on Login Form
-  if (submissions.some(({form}) => form.method.toUpperCase() === 'GET')) {
-    signals.push({id:'SIGNAL_PASSWORD_FORM_GET', category:'DOM_SECURITY', type:'PASSWORD_FORM_GET_SUBMISSION',
-      severity:'MEDIUM', weight:25, title:'Password form uses GET',
-      description:'Credentials may enter URL history or logs.', confidence:0.95});
+  // 5. Password Form Using GET
+
+  if (
+    submissions.some(
+      ({ form }) => form.method.toUpperCase() === 'GET'
+    )
+  ) {
+    signals.push({
+      id: 'SIGNAL_PASSWORD_FORM_GET',
+      category: 'DOM_SECURITY',
+      type: 'PASSWORD_FORM_GET_SUBMISSION',
+      severity: 'MEDIUM',
+      weight: 25,
+      title: 'Password form uses GET',
+      description: 'Credentials may enter URL history or logs.',
+      confidence: 0.95
+    });
   }
+
+  // 6. Potential JavaScript Credential Submission
+
   const observed = new Set<string>();
+
   if (page && formMeta.hasPasswordInput) {
+
     for (const raw of formMeta.observedDestinations ?? []) {
+
       const dest = httpUrl(raw);
-      if (dest && (dest.protocol === 'http:' || (dest.origin !== page.origin && !approved.includes(dest.origin)))) observed.add(dest.origin);
+
+      if (
+        dest &&
+        (
+          dest.protocol === 'http:' ||
+          (
+            dest.origin !== page.origin &&
+            !approved.includes(dest.origin)
+          )
+        )
+      ) {
+        observed.add(dest.origin);
+      }
     }
   }
+
   if (observed.size) {
-    const insecure = [...observed].some(o => o.startsWith('http:'));
-    signals.push({id:'SIGNAL_POTENTIAL_JS_CREDENTIAL_SUBMISSION', category:'DOM_SECURITY', type:'POTENTIAL_JS_CREDENTIAL_SUBMISSION',
-      severity:insecure?'HIGH':'MEDIUM', weight:insecure?40:35, confidence:0.55,
-      title:'Unexpected request while a password form was present',
-      description:'This request may be unrelated to the form; its contents were not inspected.',
-      evidence:{destinations:[...observed]}});
+
+    const insecure = [...observed].some(
+      o => o.startsWith('http:')
+    );
+
+    signals.push({
+      id: 'SIGNAL_POTENTIAL_JS_CREDENTIAL_SUBMISSION',
+      category: 'DOM_SECURITY',
+      type: 'POTENTIAL_JS_CREDENTIAL_SUBMISSION',
+      severity: insecure ? 'HIGH' : 'MEDIUM',
+      weight: insecure ? 40 : 35,
+      confidence: 0.55,
+      title: 'Unexpected request while a password form was present',
+      description: 'This request may be unrelated to the form; its contents were not inspected.',
+      evidence: {
+        destinations: [...observed]
+      }
+    });
   }
+
+  // 7. Excessive Hidden Input Fields
+
   if (formMeta.hasHiddenCredentialFields) {
     signals.push({
       id: 'SIGNAL_EXCESSIVE_HIDDEN_FIELDS',
@@ -124,7 +216,8 @@ export function evaluateFormSecurity(
     });
   }
 
-  // 6. Cryptographic / 2FA Token Input
+  // 8. Cryptographic / 2FA Token Input
+
   if (formMeta.has2FAInput) {
     signals.push({
       id: 'SIGNAL_2FA_INTERCEPTION',
@@ -139,105 +232,4 @@ export function evaluateFormSecurity(
   }
 
   return signals;
-}
-
-/**
- * Utility for content scripts or client-side simulator to safely extract DOM form features
- * WITHOUT capturing user input values, passwords, cookies, or secrets
- */
-export function extractDomMetadataFromDocument(doc: Document, windowOrigin: string): FormAnalysisMetadata {
-  const passwordInputs = doc.querySelectorAll('input[type="password"]');
-  const hasPasswordInput = passwordInputs.length > 0;
-
-  const emailOrUserInputs = doc.querySelectorAll(
-    'input[type="email"], input[name*="user" i], input[name*="login" i], input[id*="user" i], input[id*="login" i], input[autocomplete="username"], input[autocomplete="email"]'
-  );
-  const hasEmailOrUserInput = emailOrUserInputs.length > 0;
-
-  const ccInputs = doc.querySelectorAll(
-    'input[name*="card" i], input[name*="cc-" i], input[name*="cvv" i], input[id*="card" i], input[autocomplete*="cc-" i]'
-  );
-  const hasCreditCardInput = ccInputs.length > 0;
-
-  const ssnInputs = doc.querySelectorAll(
-    'input[name*="ssn" i], input[name*="social-security" i], input[id*="ssn" i]'
-  );
-  const hasSsnInput = ssnInputs.length > 0;
-
-  const twoFaInputs = doc.querySelectorAll(
-    'input[name*="otp" i], input[name*="2fa" i], input[name*="token" i], input[id*="otp" i], input[id*="2fa" i], input[name*="seed" i], input[name*="mnemonic" i]'
-  );
-  const has2FAInput = twoFaInputs.length > 0;
-
-  const forms = Array.from(doc.querySelectorAll('form'));
-  let hasHiddenCredentialFields = false;
-
-  let currentHost = '';
-  try {
-    currentHost = new URL(windowOrigin).hostname.toLowerCase();
-  } catch {
-    currentHost = windowOrigin.toLowerCase();
-  }
-
-  const suspiciousForms = forms.map(form => {
-    const rawAction = form.getAttribute('action') || '';
-    let isCrossOrigin = false;
-    let isInsecureHttp = false;
-
-    if (rawAction && !rawAction.startsWith('javascript:') && !rawAction.startsWith('#')) {
-      try {
-        const actionUrl = new URL(rawAction, windowOrigin);
-        const actionHost = actionUrl.hostname.toLowerCase();
-        isCrossOrigin = actionHost !== currentHost && !actionHost.endsWith('.' + currentHost);
-        isInsecureHttp = actionUrl.protocol === 'http:';
-      } catch {
-        // relative action or malformed
-      }
-    }
-
-    const formPasswordFields = form.querySelectorAll('input[type="password"]');
-    const hiddenInputs = form.querySelectorAll('input[type="hidden"]');
-    if (formPasswordFields.length > 0 && hiddenInputs.length > 5) {
-      hasHiddenCredentialFields = true;
-    }
-
-    return {
-      action: rawAction,
-      method: (form.getAttribute('method') || 'GET').toUpperCase(),
-      isCrossOrigin,
-      isInsecureHttp,
-      hasCreditCardField: !!form.querySelector('input[autocomplete^="cc-"],input[name*="card" i]'),
-          has2FAField: !!form.querySelector('input[autocomplete="one-time-code"], input[name*="otp" i], input[name*="2fa" i]'),
-          identityLabels: Array.from(form.querySelectorAll('legend,h1,h2,h3,button,label')).slice(0,12).filter(el => !el.closest('[contenteditable]')).map(el => Array.from(el.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join(' ').trim().slice(0,100)).filter(Boolean),
-          hasPasswordField: formPasswordFields.length > 0,
-      inputCount: form.querySelectorAll('input, select, textarea').length,
-      hiddenInputsCount: hiddenInputs.length
-    };
-  });
-
-  const externalScripts: string[] = [];
-  try {
-    const scriptTags = Array.from(doc.querySelectorAll('script[src]'));
-    for (const s of scriptTags.slice(0, 10)) {
-      const src = s.getAttribute('src');
-      if (src && src.startsWith('http')) {
-        externalScripts.push(src);
-      }
-    }
-  } catch {
-    // ignore
-  }
-
-  return {
-    hasPasswordInput,
-    hasCreditCardInput,
-    hasSsnInput,
-    hasEmailOrUserInput,
-    has2FAInput,
-    formsCount: forms.length,
-    suspiciousForms,
-    hasHiddenCredentialFields,
-    hasExternalScriptSources: externalScripts,
-    pageTitle: doc.title
-  };
 }
