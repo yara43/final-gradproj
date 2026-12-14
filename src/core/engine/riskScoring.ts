@@ -101,7 +101,8 @@ export function analyzePageSecurity(
   // 3b. Brand Impersonation & Free Hosting Abuse Analysis
   const pageTitle = formMetadata?.pageTitle || '';
   const visibleHeadings = socialMeta?.visibleHeadingsSample || [];
-  const brandEval = evaluateBrandImpersonation(domain, pageTitle, visibleHeadings, formMetadata, socialMeta);
+  const brandEval = evaluateBrandImpersonation(domain, pageTitle, visibleHeadings, formMetadata, socialMeta,
+    undefined, rawUrl, settings.loginProviders);
   const brandSignals: DetectionSignal[] = [];
 
   if (brandEval && !brandEval.isOfficial) {
@@ -117,6 +118,7 @@ export function analyzePageSecurity(
         confidence: 0.98,
         evidence: {
           brand: brandEval.brand.name,
+          identityEvidence: brandEval.identityEvidence,
           freeHostingProvider: brandEval.freeHostingProvider,
           domain
         }
@@ -133,6 +135,7 @@ export function analyzePageSecurity(
         confidence: 0.95,
         evidence: {
           brand: brandEval.brand.name,
+          identityEvidence: brandEval.identityEvidence,
           domain
         }
       });
@@ -334,7 +337,7 @@ export function analyzePageSecurity(
     evidenceItems,
     timeline,
     reasons,
-    targetBrand: typosquatResult.targetBrand,
+    targetBrand: typosquatResult.isLegitimateBrand ? undefined : typosquatResult.targetBrand,
     scanDurationMs: duration,
     features: {
       url: urlFeatures,

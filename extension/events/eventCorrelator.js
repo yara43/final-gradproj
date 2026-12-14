@@ -1,8 +1,9 @@
-import {approvedProviders,httpOrigin} from '../config/loginPolicy.js';
+import { approvedProviders, httpOrigin } from '../config/loginPolicy.js';
+import { sharedHost } from '../engine/brandIdentity.js';
 function correlateSecurityEvents(input) {
   const { tabId, url, domain, events, isBlocklisted, matchedBlocklistDomain } = input;
   const timestamp = Date.now();
-  const approved=approvedProviders(url,input.loginProviders);
+  const approved = approvedProviders(url, input.loginProviders);
   if (isBlocklisted) {
     return {
       tabId,
@@ -42,13 +43,13 @@ function correlateSecurityEvents(input) {
   const scarewareEvents = events.filter((e) => e.type === "SCAREWARE_CUE_DETECTED");
   const officialBranding = brandingEvents.find((b) => b.isOfficialDomain);
   const impersonatedBranding = brandingEvents.find((b) => !b.isOfficialDomain);
-  const isFreeHostingHost = impersonatedBranding?.isFreeHostingProvider || /(\.netlify\.app|\.vercel\.app|\.firebaseapp\.com|\.web\.app|\.pages\.dev|\.workers\.dev|\.github\.io|\.gitlab\.io|\.render\.com|\.onrender\.com|\.surge\.sh|\.000webhostapp\.com)$/i.test(domain);
+  const isFreeHostingHost = impersonatedBranding?.isFreeHostingProvider || Boolean(sharedHost(domain));
   const hasLoginForm = formEvents.some((f) => f.hasPasswordField || f.formType === "LOGIN");
   const hasPaymentForm = formEvents.some((f) => f.hasCreditCardField || f.formType === "PAYMENT");
   const has2FAForm = formEvents.some((f) => f.has2FAField || f.formType === "VERIFICATION_2FA");
   const rogueCrossOriginForm = formEvents.find((f) => {
     if (!f.actionIsCrossOrigin) return false;
-    return !approved.includes(httpOrigin(f.actionUrl) ?? '');
+    return !approved.includes(httpOrigin(f.actionUrl) ?? "");
   });
   const hasCrossOriginFormAction = !!rogueCrossOriginForm;
   const hasInsecureForm = formEvents.some((f) => f.actionIsInsecure);

@@ -16,7 +16,7 @@ function createPageBrandingEvent(input) {
   if (!candidate) {
     return null;
   }
-  const mismatchEval = evaluateBrandDomainMismatch(hostname, candidate);
+  const mismatchEval = evaluateBrandDomainMismatch(hostname, candidate, input.formMetadata, input.url, input.loginProviders);
   if (!mismatchEval) {
     return null;
   }

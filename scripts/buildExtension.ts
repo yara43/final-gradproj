@@ -26,6 +26,8 @@ async function buildExtension() {
     { in: 'src/core/engine/brandIdentity.ts', out: 'extension/engine/brandIdentity.js' },
     { in: 'src/core/engine/urlAnalysis.ts', out: 'extension/engine/urlAnalysis.js' },
     { in: 'src/core/engine/typosquatting.ts', out: 'extension/engine/typosquatting.js' },
+    { in: 'src/core/engine/formDestinations.ts', out: 'extension/engine/formDestinations.js' },
+    { in: 'src/core/engine/formMetadata.ts', out: 'extension/engine/formMetadata.js' },
     { in: 'src/core/engine/formAnalysis.ts', out: 'extension/engine/formAnalysis.js' },
     { in: 'src/core/engine/socialEngineering.ts', out: 'extension/engine/socialEngineering.js' },
     { in: 'src/core/engine/downloads.ts', out: 'extension/engine/downloads.js' },

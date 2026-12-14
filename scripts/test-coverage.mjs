@@ -40,3 +40,57 @@ test('Runtime collector: change one label on same form; never read password valu
  text.textContent=word;const meta=read();assert.equal(meta.suspiciousForms[0].identityLabels[0],word);assert.ok(!JSON.stringify(meta).includes('sentinel'));assert.equal(types(scan(url,meta).signals).includes('BRAND_IMPERSONATION_FREE_HOSTING'),claim);
  }
 });
+
+test('Runtime collector: OTP dialog resolves aria-labelledby without reading the code', () => {
+  const script = readFileSync(new URL('../extension/content/formMetadata.js', import.meta.url), 'utf8');
+  const ctx = vm.createContext({ URL });
+  vm.runInContext(script, ctx);
+  const url = 'https://training.pages.dev/';
+  const heading = {
+    closest: () => null,
+    childNodes: [{ nodeType: 3, textContent: 'تسجيل الدخول إلى حساب فوري' }]
+  };
+  const doc = {
+    title: 'Welcome', URL: url, baseURI: url,
+    getElementById: id => id === 'login-title' ? heading : null
+  };
+  const dialog = {
+    getAttribute: name => name === 'aria-labelledby' ? 'login-title' : null,
+    getRootNode: () => doc,
+    querySelectorAll: () => []
+  };
+  const otp = {
+    closest: selector => selector.includes('[role="dialog"]') ? dialog : null,
+    get value() { throw new Error('Read OTP value'); }
+  };
+  const meta = ctx.PhishGuardFormMetadata.extractDomMetadataFromDocument(doc, url,
+    selector => selector.includes('one-time-code') ? [otp] : [], false);
+  assert.equal(meta.suspiciousForms.length, 0);
+  assert.equal(meta.credentialIdentityLabels[0], 'تسجيل الدخول إلى حساب فوري');
+  assert.ok(types(scan(url, meta).signals).includes('BRAND_IMPERSONATION_FREE_HOSTING'));
+});
+
+test('Runtime collector: payment and OTP metadata stay attached to their own forms', () => {
+  const script = readFileSync(new URL('../extension/content/formMetadata.js', import.meta.url), 'utf8');
+  const ctx = vm.createContext({ URL });
+  vm.runInContext(script, ctx);
+  const url = 'https://training.pages.dev/';
+  const field = () => ({
+    tagName: 'INPUT', type: 'text', matches: () => true,
+    get value() { throw new Error('Read sensitive field value'); }
+  });
+  const creditCard = field();
+  const otp = field();
+  const form = input => ({ elements: [input], method: 'post', getAttribute: () => '/submit' });
+  const doc = { title: 'Training', URL: url, baseURI: url };
+  const meta = ctx.PhishGuardFormMetadata.extractDomMetadataFromDocument(doc, url, selector => {
+    if (selector === 'form') return [form(creditCard), form(otp)];
+    if (selector.includes('cc-')) return [creditCard];
+    if (selector.includes('one-time-code')) return [otp];
+    return [];
+  }, false);
+  assert.equal(meta.suspiciousForms[0].hasCreditCardField, true);
+  assert.equal(meta.suspiciousForms[0].has2FAField, false);
+  assert.equal(meta.suspiciousForms[1].hasCreditCardField, false);
+  assert.equal(meta.suspiciousForms[1].has2FAField, true);
+});

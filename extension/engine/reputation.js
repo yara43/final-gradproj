@@ -40,7 +40,6 @@ function checkDomainReputation(domain, customAllowlist, customBlocklist) {
       };
     }
   }
-
   return {
     isAllowlisted: false,
     isBlocklisted: false,

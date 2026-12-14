@@ -109,13 +109,17 @@
       };
 
       const stateHash = JSON.stringify([window.location.href, formMetadata, socialMeta]);
-      if (stateHash === lastReportedHash) return;
+      if (stateHash === lastReportedHash) {
+        showTabnabbingWarning(currentAnalysis);
+        return;
+      }
       lastReportedHash = stateHash;
+      const reportedUrl = window.location.href;
 
       // Dispatch to background service worker
       chrome.runtime.sendMessage({
         type: 'PHISHGUARD_DOM_METADATA',
-        url: window.location.href,
+        url: reportedUrl,
         formMetadata,
         socialMeta
          }, (response) => {
@@ -126,12 +130,16 @@
           return;
         }
 
-        if (lastReportedHash === stateHash) {
+        if (lastReportedHash === stateHash && window.location.href === reportedUrl) {
           currentAnalysis = response.result;
+          if (!currentAnalysis.tabnabbingReason) {
+            document.querySelector('#phishguard-warning-banner[data-tabnabbing]')?.remove();
+          }
           if (currentAnalysis.score < 40) {
-            document.getElementById('phishguard-warning-banner')?.remove();
+            if (!currentAnalysis.tabnabbingReason) document.getElementById('phishguard-warning-banner')?.remove();
             document.getElementById('phishguard-risk-modal')?.remove();
           }
+          showTabnabbingWarning(currentAnalysis);
         }
       });
 
@@ -192,7 +200,7 @@
     characterData: true,
     attributes: true,
     attributeFilter: ['action', 'method', 'formaction', 'formmethod', 'type', 'name',
-            'id', 'autocomplete', 'form', 'href']
+            'id', 'autocomplete', 'form', 'href', 'aria-labelledby', 'aria-hidden', 'hidden', 'role']
   };
   observer.observe(document.documentElement, observerOptions);
 
@@ -219,16 +227,36 @@
 
   window.addEventListener('popstate', checkNavigation);
   window.addEventListener('hashchange', checkNavigation);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      chrome.runtime.sendMessage({ type: 'PHISHGUARD_TAB_HIDDEN' }).catch(() => {});
+    } else {
+      inspectPageDOM();
+    }
+  });
   setInterval(checkNavigation, 1000);
 
   inspectPageDOM();
   // Message listener for in-page security alerts from background
   chrome.runtime.onMessage.addListener((message) => {
-    if (message.type === 'PHISHGUARD_SHOW_BANNER' && message.analysis) {
+    if (message.type === 'PHISHGUARD_SHOW_BANNER' && message.analysis?.url === window.location.href) {
       currentAnalysis = message.analysis;
+      if (message.analysis.tabnabbingReason && document.hidden) return;
       applyWarningExperience(message.analysis);
+      showTabnabbingWarning(message.analysis);
     }
   });
+
+  /**
+   * Show the advisory when the user can see it, using the existing banner.
+   */
+  function showTabnabbingWarning(analysis) {
+    if (!document.hidden && analysis?.url === window.location.href &&
+        analysis.tabnabbingReason && !isWarningDismissedForSession &&
+        !document.getElementById('phishguard-risk-modal')) {
+      renderSuspiciousTopBanner(analysis);
+    }
+  }
 
   /**
    * Applies the appropriate warning experience based on calibrated threat severity
@@ -248,10 +276,14 @@
    * LEVEL 2 — SUSPICIOUS: Renders a lightweight, non-blocking top banner
    */
   function renderSuspiciousTopBanner(analysis) {
-    if (document.getElementById('phishguard-warning-banner')) return;
+    const existing = document.getElementById('phishguard-warning-banner');
+    if (existing && (!analysis.tabnabbingReason || existing.dataset.tabnabbing)) return;
+    existing?.remove();
 
     const banner = document.createElement('div');
     banner.id = 'phishguard-warning-banner';
+    banner.setAttribute('role', 'alert');
+    if (analysis.tabnabbingReason) banner.dataset.tabnabbing = 'true';
     banner.style.cssText = `
       position: fixed;
       top: 0;
@@ -279,9 +311,13 @@
 
     const textSpan = document.createElement('span');
     const strongTitle = document.createElement('strong');
-    strongTitle.textContent = 'PhishGuard Caution: ';
+    strongTitle.textContent = analysis.tabnabbingReason
+      ? (analysis.tabnabbingConfirmedRisk ? 'PhishGuard Tabnabbing warning: ' : 'PhishGuard tab changed: ')
+      : 'PhishGuard Caution: ';
     
-    const bodyText = document.createTextNode(`This site has unverified or suspicious characteristics (Risk Score: ${analysis.score}/100). Exercise caution before entering passwords.`);
+    const bodyText = document.createTextNode(analysis.tabnabbingReason
+      ? `${analysis.tabnabbingReason} Verify the site before entering your password or one-time code.`
+      : `This site has unverified or suspicious characteristics (Risk Score: ${analysis.score}/100). Exercise caution before entering passwords.`);
 
     textSpan.appendChild(strongTitle);
     textSpan.appendChild(bodyText);
@@ -410,7 +446,8 @@
     // Primary summary
     const summaryP = document.createElement('p');
     summaryP.style.cssText = 'font-size: 14px; line-height: 1.5; color: #E2E8F0; margin: 0;';
-    const topReason = analysis.reasons && analysis.reasons.length > 0 ? analysis.reasons[0] : 'This website shows deceptive characteristics commonly associated with credential theft.';
+    const topReason = analysis.tabnabbingReason || analysis.reasons?.[0] ||
+      'This website shows deceptive characteristics commonly associated with credential theft.';
     summaryP.textContent = topReason;
     card.appendChild(summaryP);
 

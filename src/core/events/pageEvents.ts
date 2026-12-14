@@ -16,6 +16,7 @@ export interface PageMetadataInput {
   headings?: string[];
   formMetadata?: FormAnalysisMetadata;
   metaTokens?: string[];
+  loginProviders?: Record<string, string[]>;
 }
 
 export function createPageBrandingEvent(input: PageMetadataInput): PageBrandingEvent | null {
@@ -39,7 +40,7 @@ export function createPageBrandingEvent(input: PageMetadataInput): PageBrandingE
     return null;
   }
 
-  const mismatchEval = evaluateBrandDomainMismatch(hostname, candidate);
+  const mismatchEval = evaluateBrandDomainMismatch(hostname, candidate, input.formMetadata, input.url, input.loginProviders);
   if (!mismatchEval) {
     return null;
   }

@@ -128,7 +128,9 @@ function renderAnalysis(analysis) {
   scanTime.textContent = (analysis.scanDurationMs || 0) + 'ms';
 
   // Target Brand Tag
-  if (analysis.targetBrand) {
+  if (analysis.targetBrand && analysis.signals?.some(signal =>
+    signal.category === 'TYPOSQUATTING' && signal.evidence?.brand === analysis.targetBrand.name
+  )) {
     targetBrandBadge.classList.remove('hidden');
     targetBrandBadge.textContent = `Mimics ${analysis.targetBrand.name}`;
   } else {
@@ -144,6 +146,13 @@ function renderAnalysis(analysis) {
 
   // Reasons List
   reasonsList.textContent = '';
+  if (analysis.tabnabbingReason) {
+    const notice = document.createElement('li');
+    notice.className = 'reason-item warning';
+    notice.textContent = (analysis.tabnabbingConfirmedRisk ? 'Tabnabbing warning: ' : 'Background tab changed: ') +
+      analysis.tabnabbingReason;
+    reasonsList.appendChild(notice);
+  }
   if (analysis.reasons && analysis.reasons.length > 0) {
     for (const r of analysis.reasons) {
       const li = document.createElement('li');

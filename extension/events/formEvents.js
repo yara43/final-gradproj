@@ -1,31 +1,12 @@
-import { extractRegisteredDomain } from '../engine/brandIdentity.js';
+import { parseHttpUrl } from '../engine/formDestinations.js';
 function createFormSecurityEvent(form) {
-  let pageHostname = "";
-  let actionHostname = "";
-  let pageOrigin = "";
-  try {
-    const pageParsed = new URL(form.pageUrl.startsWith("http") ? form.pageUrl : "https://" + form.pageUrl);
-    pageHostname = pageParsed.hostname.toLowerCase();
-    pageOrigin = pageParsed.origin;
-  } catch {
-    pageHostname = form.pageUrl.toLowerCase();
-    pageOrigin = form.pageUrl;
-  }
-  try {
-    if (form.action && (form.action.startsWith("http") || form.action.startsWith("//"))) {
-      const actionUrl = form.action.startsWith("//") ? "https:" + form.action : form.action;
-      const actionParsed = new URL(actionUrl);
-      actionHostname = actionParsed.hostname.toLowerCase();
-    } else {
-      actionHostname = pageHostname;
-    }
-  } catch {
-    actionHostname = pageHostname;
-  }
-  const pageRegDomain = extractRegisteredDomain(pageHostname);
-  const actionRegDomain = extractRegisteredDomain(actionHostname);
-  const actionIsCrossOrigin = actionHostname !== "" && actionRegDomain !== pageRegDomain;
-  const actionIsInsecure = form.action.toLowerCase().startsWith("http://");
+  const page = parseHttpUrl(form.pageUrl) ?? parseHttpUrl("https://" + form.pageUrl);
+  const destination = form.hasHttpDestination === false || form.method.toUpperCase() === "DIALOG" ? null : form.action?.trim() ? parseHttpUrl(form.action, page?.href) : page;
+  const pageHostname = page?.hostname ?? "";
+  const pageOrigin = page?.origin ?? "";
+  const actionHostname = destination?.hostname ?? "";
+  const actionIsCrossOrigin = !!page && !!destination && destination.origin !== page.origin;
+  const actionIsInsecure = destination?.protocol === "http:";
   let formType = "GENERIC";
   if (form.has2FAField) {
     formType = "VERIFICATION_2FA";
@@ -44,12 +25,12 @@ function createFormSecurityEvent(form) {
     severity = "CRITICAL";
     eventType = "CROSS_ORIGIN_FORM_ACTION";
     title = "Cross-Origin Credential Exfiltration Target";
-    description = `Form collects sensitive credentials but submits to external domain (${actionHostname}) rather than page origin (${pageHostname}).`;
+    description = `Form collects sensitive credentials and targets a different origin (${destination?.origin}) from the page origin (${pageOrigin}).`;
   } else if (actionIsInsecure && (form.hasPasswordField || form.hasCreditCardField)) {
     severity = "HIGH";
     eventType = "INSECURE_FORM_DETECTED";
     title = "Insecure Unencrypted Credential Submission";
-    description = "Form submits authentication credentials over unencrypted HTTP.";
+    description = "Form targets an unencrypted HTTP endpoint.";
   } else if (form.has2FAField) {
     severity = "MEDIUM";
     eventType = "VERIFICATION_CODE_FORM_DETECTED";
@@ -77,7 +58,7 @@ function createFormSecurityEvent(form) {
     title,
     description,
     formType,
-    actionUrl: form.action,
+    actionUrl: destination?.origin ?? "",
     actionHostname,
     actionIsCrossOrigin,
     actionIsInsecure,
