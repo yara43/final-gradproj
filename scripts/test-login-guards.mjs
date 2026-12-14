@@ -23,3 +23,55 @@ submit(frame(top),true,false,()=>{btn.url=other+'/changed'});assert.equal(sent,3
 btn.url=null;submit(frame(top),false,true);assert.equal(sent,3);
 submit({...frame(top),enabled:false},false,true);assert.equal(sent,4);
 console.log('PASS frame owner: same, scoped provider, unrelated, unexpected, opaque. Gate: native default, override, cancel, approve once, changed destination, high risk, disabled.');
+
+let disabled=false;
+fields[0].matches=selector=>selector===':disabled'?disabled:true;
+btn.hasAttribute=n=>n==='formmethod';
+btn.getAttribute=()=> 'get';
+const initial=asked;
+submit(frame(top));assert.equal(asked,initial);
+fields[0].name='password';
+submit(frame(top));assert.equal(asked,initial+1);
+disabled=true;
+submit(frame(top));assert.equal(asked,initial+1);
+disabled=false;
+form.getAttribute=n=>n==='method'?'get':'/login';
+btn.getAttribute=()=> 'post';
+submit(frame(top));assert.equal(asked,initial+1);
+btn.hasAttribute=()=>false;
+submit(frame(top));assert.equal(asked,initial+2);
+console.log('PASS GET and POST overrides, named, unnamed and disabled controls');
+
+// Exercise the production listener wiring and the order of page handlers.
+const handlers={};
+globalThis.document={addEventListener(type,fn,capture){
+ if(type==='submit'){assert.equal(capture,true);handlers.capture=fn;}
+}};
+let prompts=0,allow=false;
+globalThis.window={addEventListener(type,fn,capture){
+ if(type==='submit'){assert.ok(!capture);handlers.bubble=fn;}
+},confirm(){prompts++;return allow;}};
+globalThis.chrome={runtime:{sendMessage:async()=>frame(top),onMessage:{addListener(){}}},
+ storage:{onChanged:{addListener(){}}}};
+await import('../extension/content/loginInspector.js');
+// Let the initial asynchronous LOGIN_CONTEXT response settle before submitting.
+await new Promise(resolve=>setImmediate(resolve));
+function attempt(action,method,handler=()=>{}){
+ prompts=0;
+ form.getAttribute=n=>n==='method'?method:action;
+ const e={target:form,defaultPrevented:false,preventDefault(){this.defaultPrevented=true;},
+   stopImmediatePropagation(){this.stopped=true;}};
+ handlers.capture(e);
+ if(!e.stopped){handler(e);handlers.bubble(e);}
+ return [prompts,e.defaultPrevented];
+}
+assert.deepEqual(attempt(null,null,e=>e.preventDefault()),[0,true]);
+assert.deepEqual(attempt('/login','get'),[1,true]);
+assert.deepEqual(attempt('/login','post'),[0,false]);
+assert.deepEqual(attempt('/login','get',()=>{form.getAttribute=n=>n==='method'?'post':'/login';}),[0,false]);
+assert.deepEqual(attempt('/login','post',()=>{form.getAttribute=n=>n==='method'?'get':'/login';}),[1,true]);
+assert.deepEqual(attempt(other,'post',()=>assert.fail('Must stop before page handler')),[1,true]);
+allow=true;
+assert.deepEqual(attempt(other,'post'),[1,false]);
+assert.deepEqual(attempt(other,'post',()=>{form.getAttribute=n=>n==='method'?'post':other+'/changed';}),[2,false]);
+console.log('PASS JS cancellation, native GET, POST, method changes, early external warning and one-event approval');

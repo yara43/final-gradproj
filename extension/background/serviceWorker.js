@@ -126,7 +126,7 @@ async function performTabScan(tabId, url, formMetadata = null, socialMeta = null
   const tabEvents = globalEventStore.getTabEvents(tabId);
   if (formMetadata && cached?.url === url) {
     const observedDestinations = tabEvents.filter(event =>
-      event.type === 'CREDENTIAL_SUBMISSION_PATTERN' && event.documentId === cached.documentId
+      ['CREDENTIAL_SUBMISSION_PATTERN','CROSS_ORIGIN_REQUEST_OBSERVED'].includes(event.type) && event.documentId === cached.documentId
     ).map(event => event.destinationUrl);
     formMetadata = { ...formMetadata, observedDestinations };
   }
@@ -159,6 +159,9 @@ async function performTabScan(tabId, url, formMetadata = null, socialMeta = null
   const sessionDismissed = await getSessionData('dismissed_domains') || [];
   const isDismissed = dismissedWarnings.has(analysis.domain) || sessionDismissed.includes(analysis.domain.toLowerCase());
   if (analysis.score >= settings.warningThreshold && !isDismissed && settings.protectionEnabled) {
+    // The banner can navigate to details even below the automatic block threshold.
+    // Persist before showing it so that details has the original evidence.
+    await setSessionData(`warning_${tabId}`, { ...analysis, url });
     const warningUrl = chrome.runtime.getURL(
       `warning/warning.html?url=${encodeURIComponent(url)}&score=${analysis.score}&verdict=${analysis.verdict}&domain=${encodeURIComponent(analysis.domain)}`
     );
@@ -176,10 +179,7 @@ async function performTabScan(tabId, url, formMetadata = null, socialMeta = null
     // If score meets or exceeds blockThreshold, navigate to warning interstitial
     // If score meets or exceeds blockThreshold, navigate to warning interstitial
     if (analysis.score >= settings.blockThreshold) {
-      await setSessionData(`warning_${tabId}`, {
-        ...analysis,
-        url
-      });
+
 
       chrome.tabs.update(tabId, { url: warningUrl });
     }
@@ -245,7 +245,7 @@ if (chrome.webRequest && chrome.webRequest.onBeforeRequest) {
         timeStamp: details.timeStamp
       }, true, (await getSettings()).loginProviders);
 
-      if (!event.sensitiveSubmissionPattern) return;
+      if (event.type !== 'CROSS_ORIGIN_REQUEST_OBSERVED' && !event.sensitiveSubmissionPattern) return;
       const alreadyObserved = globalEventStore.getTabEvents(details.tabId).some(previous =>
         previous.documentId === event.documentId && previous.type === event.type &&
         previous.destinationUrl === event.destinationUrl && previous.method === event.method

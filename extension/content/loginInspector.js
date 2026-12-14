@@ -7,7 +7,7 @@
       const result=await chrome.runtime.sendMessage({type:'LOGIN_CONTEXT',focused:!!target});
       if(n!==sequence)return;
       context=result;
-      if(context && latestRisk?.page===context.page)context.highRisk=latestRisk.highRisk;
+      if(context && latestRisk && latestRisk.page===context.page)context.highRisk=latestRisk.highRisk;
       clear();
       if(!target || !target.matches(':focus') || !context?.enabled || !['unexpected-frame','unverified'].includes(context.status))return;
       notice=document.createElement('div');
@@ -30,5 +30,9 @@
     if(field?.matches?.('input[type=password],input[autocomplete=one-time-code],input[name*="otp" i]'))refresh(field); else clear();
   },true);
   document.addEventListener('focusout',clear,true);
-  document.addEventListener('submit',e=>PhishGuardLoginGate.guard(e,context,!!context?.highRisk || !!globalThis.PhishGuardPageHighRisk?.(),msg=>window.confirm(msg)),true);
+  const checkSubmit=(e,early)=>PhishGuardLoginGate.guard(e,context,
+    !!context?.highRisk || !!globalThis.PhishGuardPageHighRisk?.(),msg=>window.confirm(msg),early);
+  document.addEventListener('submit',e=>checkSubmit(e,true),true);
+  // Synchronous bubble check still runs before the browser's default action.
+  window.addEventListener('submit',e=>checkSubmit(e,false));
 })();

@@ -147,16 +147,17 @@ function extractUrlFeatures(rawUrl) {
       evidence: { tld }
     });
   }
-  const searchCorpus = (hostname + path + query).toLowerCase();
+  const searchTokens = (hostname + '/' + path).toLowerCase().split(/[^a-z0-9]+/);
   const matchedKeywords = [];
   for (const kw of SUSPICIOUS_KEYWORDS) {
-    if (searchCorpus.includes(kw)) {
+    if (searchTokens.includes(kw)) {
       matchedKeywords.push(kw);
     }
   }
   if (matchedKeywords.length >= 2) {
     const isMainDomainKeyword = matchedKeywords.includes(effectiveDomain.split(".")[0]);
-    const weight = isMainDomainKeyword ? 18 : 28;
+    const hostnameTerms = hostname.toLowerCase().split(/[^a-z0-9]+/);
+    const weight = matchedKeywords.filter(kw => hostnameTerms.includes(kw)).length >= 2 ? (isMainDomainKeyword ? 18 : 28) : 0;
     signals.push({
       id: "SIGNAL_SUSPICIOUS_KEYWORDS",
       category: "URL_STRUCTURE",
@@ -164,7 +165,7 @@ function extractUrlFeatures(rawUrl) {
       severity: matchedKeywords.length >= 3 ? "MEDIUM" : "LOW",
       weight,
       title: `High Security Keyword Density (${matchedKeywords.length} terms)`,
-      description: `URL contains urgent security-themed terms: [${matchedKeywords.slice(0, 4).join(", ")}]. Phishing URLs frequently pack terms like "verify", "secure", and "account" to mimic official portals.`,
+      description: `Security-related URL terms: [${matchedKeywords.slice(0, 4).join(", ")}]. Normal authentication paths can contain these terms; path terms alone do not increase risk.`,
       confidence: 0.75,
       evidence: { matchedKeywords }
     });

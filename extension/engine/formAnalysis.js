@@ -73,16 +73,16 @@ function evaluateFormSecurity(pageUrl, formMeta, loginProviders = {}) {
       }
     });
   }
-  if (submissions.some(({ form }) => form.method.toUpperCase() === "GET")) {
+  if (submissions.some(({ form }) => form.method.toUpperCase() === "GET" && form.hasSubmittablePasswordField !== false)) {
     signals.push({
       id: "SIGNAL_PASSWORD_FORM_GET",
       category: "DOM_SECURITY",
       type: "PASSWORD_FORM_GET_SUBMISSION",
       severity: "MEDIUM",
       weight: 25,
-      title: "Password form uses GET",
-      description: "Credentials may enter URL history or logs.",
-      confidence: 0.95
+      title: "Password form is configured for GET",
+      description: "Native submission could put a named password field in the URL. JavaScript may override submission; transmission has not been confirmed.",
+      confidence: 0.7
     });
   }
   const observed = /* @__PURE__ */ new Set();
@@ -93,13 +93,12 @@ function evaluateFormSecurity(pageUrl, formMeta, loginProviders = {}) {
     }
   }
   if (observed.size) {
-    const insecure = [...observed].some((o) => o.startsWith("http:"));
     signals.push({
       id: "SIGNAL_POTENTIAL_JS_CREDENTIAL_SUBMISSION",
       category: "DOM_SECURITY",
       type: "POTENTIAL_JS_CREDENTIAL_SUBMISSION",
-      severity: insecure ? "HIGH" : "MEDIUM",
-      weight: insecure ? 40 : 35,
+      severity: "LOW",
+      weight: 0,
       confidence: 0.55,
       title: "Unexpected request while a password form was present",
       description: "This request may be unrelated to the form; its contents were not inspected.",
@@ -186,6 +185,8 @@ function extractDomMetadataFromDocument(doc, windowOrigin) {
       has2FAField: !!form.querySelector('input[autocomplete="one-time-code"], input[name*="otp" i], input[name*="2fa" i]'),
       identityLabels: Array.from(form.querySelectorAll("legend,h1,h2,h3,button,label")).slice(0, 12).filter((el) => !el.closest("[contenteditable]")).map((el) => Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.textContent).join(" ").trim().slice(0, 100)).filter(Boolean),
       hasPasswordField: formPasswordFields.length > 0,
+      hasSubmittablePasswordField: Array.from(formPasswordFields).some(input =>
+        !!input.getAttribute('name') && !input.matches(':disabled')),
       inputCount: form.querySelectorAll("input, select, textarea").length,
       hiddenInputsCount: hiddenInputs.length
     };
