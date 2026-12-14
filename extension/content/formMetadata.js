@@ -181,6 +181,8 @@ var PhishGuardFormMetadata = (() => {
     const suspiciousForms = forms.flatMap((form) => {
       const controls = Array.from(form.elements);
       const inputs = controls.filter((control) => control.tagName === "INPUT");
+      const hasSubmittablePasswordField = inputs.some(input =>
+        input.type === "password" && !!input.name && !input.matches(":disabled"));
       const hasPasswordField = inputs.some((input) => input.type === "password");
       const hasCreditCardField = inputs.some(input => creditCardFields.has(input));
       const has2FAField = inputs.some(input => verificationFields.has(input));
@@ -209,7 +211,7 @@ var PhishGuardFormMetadata = (() => {
           method,
           isCrossOrigin: !!page && !!destination && page.origin !== destination.origin,
           isInsecureHttp: destination?.protocol === "http:",
-          hasPasswordField, hasCreditCardField, has2FAField, identityLabels,
+          hasPasswordField, hasSubmittablePasswordField, hasCreditCardField, has2FAField, identityLabels,
           inputCount: controls.filter((control) => control.matches("input, select, textarea")).length,
           hiddenInputsCount,
           hasHttpDestination: !!destination

@@ -54,8 +54,8 @@ function correlateSecurityEvents(input) {
   const hasCrossOriginFormAction = !!rogueCrossOriginForm;
   const hasInsecureForm = formEvents.some((f) => f.actionIsInsecure);
   const untrustedCrossOriginNetworkPost = networkEvents.find((n) => {
-    if (!n.isCrossOrigin || n.method !== "POST") return false;
-    return !approved.includes(httpOrigin(n.destinationUrl) ?? "");
+    if (!n.sensitiveSubmissionPattern || !n.isCrossOrigin || n.method !== "POST") return false;
+    return !approved.includes(httpOrigin(n.destinationUrl) ?? '');
   });
   const hasCrossOriginNetworkPost = !!untrustedCrossOriginNetworkPost;
   const hasSensitiveExfiltration = networkEvents.some((n) => n.sensitiveSubmissionPattern);

@@ -63,6 +63,7 @@ export interface FormAnalysisMetadata {
     hasCreditCardField?: boolean;
     has2FAField?: boolean;
     hasHttpDestination?: boolean;
+      hasSubmittablePasswordField?: boolean;
     hasPasswordField: boolean;
     inputCount: number;
     hiddenInputsCount: number;

@@ -112,7 +112,7 @@ export function correlateSecurityEvents(input: CorrelatorInput): CorrelatedThrea
 
   // Distinguish trusted network communication vs untrusted exfiltration
   const untrustedCrossOriginNetworkPost = networkEvents.find(n => {
-    if (!n.isCrossOrigin || n.method !== 'POST') return false;
+    if (!n.sensitiveSubmissionPattern || !n.isCrossOrigin || n.method !== 'POST') return false;
     return !approved.includes(httpOrigin(n.destinationUrl) ?? '');
   });
   const hasCrossOriginNetworkPost = !!untrustedCrossOriginNetworkPost;

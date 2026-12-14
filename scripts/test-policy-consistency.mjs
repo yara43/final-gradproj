@@ -10,7 +10,7 @@ for(const approved of [false,true]){
  const pairs=approved?{[page]:[provider]}:{};
  assert.equal(inspectFrame({tab:{url:page},origin:provider},{loginProviders:pairs}).status,approved?'approved-provider':'unexpected-frame');
  assert.equal(evaluateFormSecurity(page,login,pairs).some(s=>s.type==='CROSS_ORIGIN_CREDENTIAL_HARVESTER'),!approved);
- assert.equal(createNetworkSecurityEvent({tabId:1,pageUrl:page,requestUrl:provider,method:'POST',type:'fetch'},true,pairs).sensitiveSubmissionPattern,!approved);
+ assert.equal(createNetworkSecurityEvent({tabId:1,pageUrl:page,requestUrl:provider,method:'POST',type:'fetch'},true,pairs).sensitiveSubmissionPattern,false);
 }
 const a=analyzePageSecurity(page,login,null,{allowlist:['college.example'],blocklist:[]});
 assert.ok(a.signals.some(s=>s.type==='CROSS_ORIGIN_CREDENTIAL_HARVESTER'));

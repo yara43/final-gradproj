@@ -85,6 +85,8 @@ function extractDomMetadataFromDocument(
         control.tagName === "INPUT"
     );
 
+    const hasSubmittablePasswordField = inputs.some(input =>
+      input.type === "password" && !!input.name && !input.matches(":disabled"));
     const hasPasswordField = inputs.some(
       (input) => input.type === "password"
     );
@@ -141,7 +143,7 @@ function extractDomMetadataFromDocument(
 
         isInsecureHttp: destination?.protocol === "http:",
 
-        hasPasswordField,
+        hasPasswordField, hasSubmittablePasswordField,
 
         hasCreditCardField: inputs.some(
           input => ccInputs.includes(input)

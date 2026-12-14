@@ -21,7 +21,8 @@ function createNetworkSecurityEvent(obs, hasActiveCredentialForm = false, loginP
   const isCrossOrigin = !!destOrigin && pageOrigin !== destOrigin;
   const isTrustedFederated = approvedProviders(pageOrigin, loginProviders).includes(destOrigin ?? "");
   const isPost = obs.method.toUpperCase() === "POST";
-  const sensitiveSubmissionPattern = isCrossOrigin && isPost && hasActiveCredentialForm && !isTrustedFederated;
+  const sensitiveSubmissionPattern = false;
+  const coincidentRequest = isCrossOrigin && isPost && hasActiveCredentialForm && !isTrustedFederated;
   let severity = "SAFE";
   let eventType = "NETWORK_REQUEST_OBSERVED";
   let title = "Network Request Observed";
@@ -31,11 +32,11 @@ function createNetworkSecurityEvent(obs, hasActiveCredentialForm = false, loginP
     eventType = "NETWORK_REQUEST_OBSERVED";
     title = `Legitimate approved provider Request`;
     description = `Authorized communication with trusted provider (${destHostname}).`;
-  } else if (sensitiveSubmissionPattern) {
-    severity = "CRITICAL";
-    eventType = "CREDENTIAL_SUBMISSION_PATTERN";
-    title = "Cross-Origin Data Exfiltration Pattern";
-    description = `Asynchronous ${obs.method} request dispatched to external domain (${destHostname}) while credentials or sensitive inputs are present.`;
+  } else if (coincidentRequest) {
+    severity = "LOW";
+    eventType = "CROSS_ORIGIN_REQUEST_OBSERVED";
+    title = "External request observed during login";
+    description = `Request to ${destHostname}; its contents were not inspected and it may be unrelated to login.`;
   } else if (isCrossOrigin && isPost) {
     severity = "MEDIUM";
     eventType = "CROSS_ORIGIN_REQUEST_OBSERVED";

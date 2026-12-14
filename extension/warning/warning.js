@@ -73,6 +73,11 @@ async function loadSignals() {
     riskBadge.textContent = 'WARNING';
     document.getElementById('signalsList').textContent =
       'Original analysis is unavailable.';
+    document.querySelector('.warning-title').textContent = 'Previous assessment unavailable';
+    document.querySelector('.warning-statement').textContent =
+      'The original evidence could not be recovered. This page cannot confirm the previous risk assessment.';
+    document.querySelector('.advanced-warning').textContent =
+      'Missing evidence does not establish whether the destination is safe or unsafe. Recheck the page before entering sensitive information.';
     return;
   }
 

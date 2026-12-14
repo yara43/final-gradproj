@@ -135,7 +135,7 @@ async function performTabScan(tabId, url, formMetadata = null, socialMeta = null
   const tabEvents = globalEventStore.getTabEvents(tabId);
   if (formMetadata && cached?.url === url) {
     const observedDestinations = tabEvents.filter(event =>
-      event.type === 'CREDENTIAL_SUBMISSION_PATTERN' && event.documentId === cached.documentId
+      ['CREDENTIAL_SUBMISSION_PATTERN','CROSS_ORIGIN_REQUEST_OBSERVED'].includes(event.type) && event.documentId === cached.documentId
     ).map(event => event.destinationUrl);
     formMetadata = { ...formMetadata, observedDestinations };
   }
@@ -215,6 +215,8 @@ async function performTabScan(tabId, url, formMetadata = null, socialMeta = null
   if (tabDocuments.get(tabId) !== navigation) return null;
   if ((analysis.tabnabbingReason || analysis.score >= settings.warningThreshold) &&
       !isDismissed && settings.protectionEnabled) {
+    await setSessionData(`warning_${tabId}`, { ...analysis, url });
+    if (tabDocuments.get(tabId) !== navigation) return null;
     const warningUrl = chrome.runtime.getURL(
       `warning/warning.html?url=${encodeURIComponent(url)}&score=${analysis.score}&verdict=${analysis.verdict}&domain=${encodeURIComponent(analysis.domain)}`
     );
@@ -231,11 +233,6 @@ async function performTabScan(tabId, url, formMetadata = null, socialMeta = null
 
     // Tabnabbing alone triggers an advisory. The score still controls blocking.
     if (analysis.score >= settings.blockThreshold) {
-      await setSessionData(`warning_${tabId}`, {
-        ...analysis,
-        url
-      });
-
       if (tabDocuments.get(tabId) === navigation) {
         try { await chrome.tabs.update(tabId, { url: warningUrl }); } catch { /* Tab closed */ }
       }
@@ -302,7 +299,7 @@ if (chrome.webRequest && chrome.webRequest.onBeforeRequest) {
         timeStamp: details.timeStamp
       }, true, (await getSettings()).loginProviders);
 
-      if (!event.sensitiveSubmissionPattern) return;
+      if (event.type !== 'CROSS_ORIGIN_REQUEST_OBSERVED' && !event.sensitiveSubmissionPattern) return;
       const alreadyObserved = globalEventStore.getTabEvents(details.tabId).some(previous =>
         previous.documentId === event.documentId && previous.type === event.type &&
         previous.destinationUrl === event.destinationUrl && previous.method === event.method
