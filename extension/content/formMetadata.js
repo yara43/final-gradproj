@@ -186,6 +186,12 @@ var PhishGuardFormMetadata = (() => {
       const hasPasswordField = inputs.some((input) => input.type === "password");
       const hasCreditCardField = inputs.some(input => creditCardFields.has(input));
       const has2FAField = inputs.some(input => verificationFields.has(input));
+      const hasSensitiveField = hasPasswordField || hasCreditCardField || has2FAField ||
+        inputs.some(input => input.matches('input[name="ssn" i],input[id="ssn" i]'));
+      const hasSubmittableSensitiveField = inputs.some(input =>
+        !!input.name && !input.matches(':disabled') &&
+        (input.type === 'password' || creditCardFields.has(input) ||
+         verificationFields.has(input) || input.matches('input[name="ssn" i],input[id="ssn" i]')));
       const identityLabels = hasPasswordField ? Array.from(form.querySelectorAll('legend,h1,h2,h3,button,label'))
         .filter(el => !el.closest('[contenteditable]')).slice(0,12)
         .map(el => Array.from(el.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join(' ').trim().slice(0,100)).filter(Boolean) : [];
@@ -211,7 +217,8 @@ var PhishGuardFormMetadata = (() => {
           method,
           isCrossOrigin: !!page && !!destination && page.origin !== destination.origin,
           isInsecureHttp: destination?.protocol === "http:",
-          hasPasswordField, hasSubmittablePasswordField, hasCreditCardField, has2FAField, identityLabels,
+          hasPasswordField, hasSensitiveField, hasSubmittablePasswordField, hasSubmittableSensitiveField,
+          hasCreditCardField, has2FAField, identityLabels,
           inputCount: controls.filter((control) => control.matches("input, select, textarea")).length,
           hiddenInputsCount,
           hasHttpDestination: !!destination

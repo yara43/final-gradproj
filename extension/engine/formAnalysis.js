@@ -15,7 +15,7 @@ function evaluateFormSecurity(pageUrl, formMeta, loginProviders = {}) {
   const approved = approvedProviders(page?.href, loginProviders);
   const pageHost = page?.hostname ?? "";
   const submissions = (formMeta.suspiciousForms || []).flatMap((form) => {
-    if (!form.hasPasswordField || form.hasHttpDestination === false || form.method.toUpperCase() === "DIALOG") return [];
+    if (!(form.hasSensitiveField ?? form.hasPasswordField) || form.hasHttpDestination === false || form.method.toUpperCase() === "DIALOG") return [];
     const destination = httpUrl(form.action, page?.href);
     return destination ? [{ form, destination }] : [];
   });
@@ -87,7 +87,9 @@ function evaluateFormSecurity(pageUrl, formMeta, loginProviders = {}) {
     });
   }
   if (submissions.some(
-    ({ form }) => form.method.toUpperCase() === "GET" && form.hasSubmittablePasswordField !== false
+    ({ form }) => form.method.toUpperCase() === "GET" &&
+      (form.hasSubmittableSensitiveField === true ||
+       (form.hasSubmittableSensitiveField === void 0 && form.hasSubmittablePasswordField !== false))
   )) {
     signals.push({
       id: "SIGNAL_PASSWORD_FORM_GET",
@@ -95,13 +97,13 @@ function evaluateFormSecurity(pageUrl, formMeta, loginProviders = {}) {
       type: "PASSWORD_FORM_GET_SUBMISSION",
       severity: "MEDIUM",
       weight: 25,
-      title: "Password form is configured for GET",
-      description: "Native submission could put a named password field in the URL. JavaScript may override submission; transmission has not been confirmed.",
+      title: "Sensitive form is configured for GET",
+      description: "Native submission could put a named sensitive field in the URL. JavaScript may override submission; transmission has not been confirmed.",
       confidence: 0.7
     });
   }
   const observed = /* @__PURE__ */ new Set();
-  if (page && formMeta.hasPasswordInput) {
+  if (page && (formMeta.hasPasswordInput || formMeta.hasCreditCardInput || formMeta.hasSsnInput || formMeta.has2FAInput)) {
     for (const raw of formMeta.observedDestinations ?? []) {
       const dest = httpUrl(raw);
       if (dest && (dest.protocol === "http:" || dest.origin !== page.origin && !approved.includes(dest.origin))) {

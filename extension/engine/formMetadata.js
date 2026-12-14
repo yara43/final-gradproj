@@ -59,11 +59,17 @@ function extractDomMetadataFromDocument(doc, pageUrl, query = (selector) => doc.
     const inputs = controls.filter(
       (control) => control.tagName === "INPUT"
     );
-    const hasSubmittablePasswordField = inputs.some(input =>
-      input.type === "password" && !!input.name && !input.matches(":disabled"));
     const hasPasswordField = inputs.some(
       (input) => input.type === "password"
     );
+    const hasSubmittablePasswordField = inputs.some(input =>
+      input.type === "password" && !!input.name && !input.matches(":disabled"));
+    const hasSubmittableSensitiveField = inputs.some(input =>
+        !!input.name && !input.matches(":disabled") &&
+        (input.type === "password" || ccInputs.includes(input) ||
+         ssnInputs.includes(input) || twoFaInputs.includes(input)));
+    const hasSensitiveField = hasPasswordField || inputs.some(input =>
+      ccInputs.includes(input) || ssnInputs.includes(input) || twoFaInputs.includes(input));
     const hiddenInputsCount = inputs.filter(
       (input) => input.type === "hidden"
     ).length;
@@ -88,7 +94,7 @@ function extractDomMetadataFromDocument(doc, pageUrl, query = (selector) => doc.
         method,
         isCrossOrigin: !!page && !!destination && page.origin !== destination.origin,
         isInsecureHttp: destination?.protocol === "http:",
-        hasPasswordField, hasSubmittablePasswordField,
+        hasPasswordField, hasSensitiveField, hasSubmittablePasswordField, hasSubmittableSensitiveField,
         hasCreditCardField: inputs.some(
           (input) => ccInputs.includes(input)
         ),

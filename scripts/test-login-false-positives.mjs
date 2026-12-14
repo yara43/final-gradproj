@@ -31,9 +31,12 @@ const esetResult=scan(eset,esetMeta);
 assert.ok(esetResult.score<70);
 assert.ok(!esetResult.signals.some(s=>s.type==='SECURITY_KEYWORDS_DENSITY' && s.weight>0));
 // Even a named GET control remains a configuration warning, not proof of phishing.
-const namedGet=scan(eset,{...esetMeta,suspiciousForms:esetMeta.suspiciousForms.map(f=>({...f,hasSubmittablePasswordField:true}))});
+const namedGet=scan(eset,{...esetMeta,suspiciousForms:esetMeta.suspiciousForms.map(f=>({...f,hasSubmittablePasswordField:true,hasSubmittableSensitiveField:true}))});
 assert.ok(namedGet.signals.some(s=>s.id==='SIGNAL_PASSWORD_FORM_GET'));
 assert.ok(namedGet.score<70);
+const paymentGet=scan(page,{hasPasswordInput:false,hasCreditCardInput:true,hasSsnInput:false,has2FAInput:false,
+  suspiciousForms:[{action:page,method:'GET',hasSensitiveField:true,hasSubmittableSensitiveField:true,hasPasswordField:false,hasHttpDestination:true}]});
+assert.ok(paymentGet.signals.some(s=>s.id==='SIGNAL_PASSWORD_FORM_GET'));
 for(const [action,type] of [['http://identity.eset.com/login','INSECURE_HTTP_FORM_SUBMISSION'],['https://unapproved.example/collect','CROSS_ORIGIN_CREDENTIAL_HARVESTER']]){
  const result=scan(eset,{...esetMeta,suspiciousForms:[{...esetMeta.suspiciousForms[0],action,method:'POST',hasSubmittablePasswordField:true}]});
  assert.ok(result.signals.some(s=>s.type===type));
