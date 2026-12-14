@@ -38,5 +38,25 @@ globalThis.PhishGuardLoginGate = (() => {
     else if(early) approvals.set(e,{...before,why});
     // Approval allows the original event only. No resubmit and no bypass flag.
   }
-  return {guard};
+  function checkEntries(e,data,ctx,ask) {
+    if(ctx?.enabled===false) return;
+    const dest=snapshot(e.target,e.submitter);
+    const prior=approvals.get(e);
+    approvals.delete(e);
+    if(prior && prior.url===dest.url && prior.method===dest.method) return;
+    const names=new Set();
+    for(const field of e.target.elements) {
+      if(field.name && field.matches('input[type=password],input[autocomplete=one-time-code],input[name*="otp" i]') &&
+         !field.matches(':disabled') && data.has(field.name)) names.add(field.name);
+    }
+    if(!names.size) return;
+    const why=reasons(ctx,dest,false,true);
+    if(!why.length) return;
+    // formdata cannot be canceled. Delete by key only, without accessing values.
+    if(!ask('PhishGuard login check\n'+why.join('\n')+'\nDestination: '+(dest.origin||'Unknown')+
+        '\nInclude these login fields once? Cancel removes them, but navigation may continue.')) {
+      for(const name of names) data.delete(name);
+    }
+  }
+  return {guard,checkEntries};
 })();

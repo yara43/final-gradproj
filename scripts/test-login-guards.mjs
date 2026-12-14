@@ -49,7 +49,8 @@ globalThis.document={addEventListener(type,fn,capture){
 }};
 let prompts=0,allow=false;
 globalThis.window={addEventListener(type,fn,capture){
- if(type==='submit'){assert.ok(!capture);handlers.bubble=fn;}
+ if(type==='submit')handlers[capture?'capture':'bubble']=fn;
+ if(type==='formdata' && capture)handlers.entries=fn;
 },confirm(){prompts++;return allow;}};
 globalThis.chrome={runtime:{sendMessage:async()=>frame(top),onMessage:{addListener(){}}},
  storage:{onChanged:{addListener(){}}}};
@@ -75,3 +76,23 @@ allow=true;
 assert.deepEqual(attempt(other,'post'),[1,false]);
 assert.deepEqual(attempt(other,'post',()=>{form.getAttribute=n=>n==='method'?'post':other+'/changed';}),[2,false]);
 console.log('PASS JS cancellation, native GET, POST, method changes, early external warning and one-event approval');
+function stopped(method,cancel,approve){
+ allow=approve; prompts=0;
+ form.getAttribute=n=>n==='method'?method:'/login';
+ const e={target:form,eventPhase:2,defaultPrevented:false};
+ const keys=new Set(['password','language']);
+ handlers.capture(e);
+ const entries=()=>handlers.entries({target:form,formData:keys});
+ entries(); // JS FormData inside the handler
+ assert.equal(prompts,0);
+ e.defaultPrevented=cancel;
+ e.eventPhase=0;
+ entries(); // Window bubble listener was skipped.
+ assert.ok(keys.has('language'));
+ return [prompts,keys.has('password')];
+}
+assert.deepEqual(stopped('get',false,false),[1,false]);
+assert.deepEqual(stopped('get',false,true),[1,true]);
+assert.deepEqual(stopped('get',true,false),[0,true]);
+assert.deepEqual(stopped('post',false,false),[0,true]);
+console.log('PASS stopped propagation, cancel, approve, JS FormData and POST');

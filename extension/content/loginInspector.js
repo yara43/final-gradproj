@@ -32,7 +32,24 @@
   document.addEventListener('focusout',clear,true);
   const checkSubmit=(e,early)=>PhishGuardLoginGate.guard(e,context,
     !!context?.highRisk || !!globalThis.PhishGuardPageHighRisk?.(),msg=>window.confirm(msg),early);
-  document.addEventListener('submit',e=>checkSubmit(e,true),true);
+  const pending = new WeakMap();
+  window.addEventListener('submit',e=>{
+    checkSubmit(e,true);
+    if(e.defaultPrevented || !e.target?.elements || context?.enabled===false) return;
+    const form=e.target;
+    pending.set(form,e);
+    setTimeout(()=>{if(pending.get(form)===e) pending.delete(form);},0);
+  },true);
   // Synchronous bubble check still runs before the browser's default action.
-  window.addEventListener('submit',e=>checkSubmit(e,false));
+  window.addEventListener('submit',e=>{
+    pending.delete(e.target);
+    checkSubmit(e,false);
+  });
+  window.addEventListener('formdata',e=>{
+    const submit=pending.get(e.target);
+    // Ignore FormData constructed by JS inside a submit handler.
+    if(!submit || submit.eventPhase!==0 || submit.defaultPrevented) return;
+    pending.delete(e.target);
+    PhishGuardLoginGate.checkEntries(submit,e.formData,context,msg=>window.confirm(msg));
+  },true);
 })();
