@@ -110,7 +110,6 @@ function evaluateFormSecurity(pageUrl, formMeta, loginProviders = {}) {
     }
   }
   if (observed.size) {
-
     signals.push({
       id: "SIGNAL_POTENTIAL_JS_CREDENTIAL_SUBMISSION",
       category: "DOM_SECURITY",

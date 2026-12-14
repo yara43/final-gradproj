@@ -59,8 +59,7 @@ function extractDomMetadataFromDocument(doc, pageUrl, query = (selector) => doc.
     const inputs = controls.filter(
       (control) => control.tagName === "INPUT"
     );
-    const hasSubmittablePasswordField = inputs.some(input =>
-      input.type === "password" && !!input.name && !input.matches(":disabled"));
+    const hasSubmittablePasswordField = inputs.some((input) => input.type === "password" && !!input.name && !input.matches(":disabled"));
     const hasPasswordField = inputs.some(
       (input) => input.type === "password"
     );
@@ -88,7 +87,8 @@ function extractDomMetadataFromDocument(doc, pageUrl, query = (selector) => doc.
         method,
         isCrossOrigin: !!page && !!destination && page.origin !== destination.origin,
         isInsecureHttp: destination?.protocol === "http:",
-        hasPasswordField, hasSubmittablePasswordField,
+        hasPasswordField,
+        hasSubmittablePasswordField,
         hasCreditCardField: inputs.some(
           (input) => ccInputs.includes(input)
         ),
