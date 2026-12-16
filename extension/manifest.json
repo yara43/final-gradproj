@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PhishGuard — Real-Time Browser Phishing Detection",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Privacy-first, explainable real-time phishing and typosquatting detection engine for Chrome.",
   "icons": {
     "16": "icons/icon16.png",
