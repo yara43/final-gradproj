@@ -18,6 +18,15 @@ const tabScanResults = new Map();
 const tabRedirectHistory = new Map();
 const tabDownloadContexts = new Map();
 const tabDomMetadata = new Map();
+// Associate observations with a document and its current set of sensitive forms.
+// No field names, values or request bodies are used for this check.
+const hasSensitiveForm = meta => meta?.suspiciousForms?.some(form =>
+  form.hasSensitiveField ?? (form.hasPasswordField || form.hasCreditCardField || form.has2FAField));
+const observationScopes = new WeakMap();
+const isCurrentObservation = (event, context) =>
+  event.type === 'CROSS_ORIGIN_REQUEST_OBSERVED' &&
+  event.documentId === context.documentId && observationScopes.get(event) === context.scope;
+
 const tabDocuments = new Map();
 const tabnabbing = createTabnabbingTracker(chrome.storage.session);
 const activationScans = new Map();
@@ -75,7 +84,7 @@ async function setSessionData(key, value) {
  * Update Extension Badge based on 5-Tier Security Verdict
  * SAFE (0-19), LOW_RISK (20-39), SUSPICIOUS (40-59), HIGH_RISK (60-79), DANGEROUS (80-100)
  */
-function updateBadge(tabId, verdict, score) {
+async function updateBadge(tabId, verdict, score) {
   if (!tabId || tabId < 0) return;
 
   let badgeText = '';
@@ -100,10 +109,15 @@ function updateBadge(tabId, verdict, score) {
   }
 
   try {
-    chrome.action.setBadgeText({ tabId, text: badgeText });
-    chrome.action.setBadgeBackgroundColor({ tabId, color: badgeColor });
-  } catch {
-    // Tab may have closed
+    await Promise.all([
+      chrome.action.setBadgeText({ tabId, text: badgeText }),
+      chrome.action.setBadgeBackgroundColor({ tabId, color: badgeColor })
+    ]);
+  } catch (error) {
+    // A tab may disappear while Chrome is applying the badge.
+    if (!/No tab with id/i.test(error?.message ?? '')) {
+      console.warn('Badge update failed', error);
+    }
   }
 }
 
@@ -135,12 +149,21 @@ async function performTabScan(tabId, url, formMetadata = null, socialMeta = null
   const tabEvents = globalEventStore.getTabEvents(tabId);
   if (formMetadata && cached?.url === url) {
     const observedDestinations = tabEvents.filter(event =>
-      ['CREDENTIAL_SUBMISSION_PATTERN','CROSS_ORIGIN_REQUEST_OBSERVED'].includes(event.type) && event.documentId === cached.documentId
+      isCurrentObservation(event, cached)
     ).map(event => event.destinationUrl);
     formMetadata = { ...formMetadata, observedDestinations };
   }
 
   const analysis = analyzePageSecurity(url, formMetadata, redirectData, settings, socialMeta, downloadContext);
+  const requestSignal = analysis.signals.find(s=>s.id==='SIGNAL_POTENTIAL_JS_CREDENTIAL_SUBMISSION');
+  const attempt = cached?.attempt;
+  if (requestSignal && attempt && cached.url === url && tabEvents.some(event =>
+      isCurrentObservation(event, cached) &&
+      event.timestamp>=attempt.at && event.timestamp<=attempt.at+3000 &&
+      event.destinationUrl!==attempt.origin && requestSignal.evidence.destinations.includes(event.destinationUrl))) {
+    requestSignal.title='External request shortly after a sensitive form submission attempt';
+    requestSignal.description='Within 3 seconds, a request went to a different origin from the form target. It may be unrelated. Request contents were not inspected.';
+  }
   const brandEvent = formMetadata && createPageBrandingEvent({
     tabId, url, title: formMetadata.pageTitle, formMetadata,
     headings: socialMeta?.visibleHeadingsSample, loginProviders: settings.loginProviders
@@ -149,10 +172,15 @@ async function performTabScan(tabId, url, formMetadata = null, socialMeta = null
     cached.brandEvent = brandEvent;
     globalEventStore.recordEvent(brandEvent);
   }
+  // Keep the event in the activity history, but do not impose a second
+  // count-only penalty when the current HTTPS route was already assessed.
+  const countRedirects = analysis.signals.some(
+    signal => signal.id === 'SIGNAL_LONG_REDIRECT_CHAIN'
+  );
   const correlated = correlateSecurityEvents({
     tabId, url, domain: analysis.domain,
     events: [
-      ...tabEvents.filter(event => ![
+      ...tabEvents.filter(event => (countRedirects || event.type !== 'REDIRECT_HOP_OBSERVED') && ![
         'CREDENTIAL_SUBMISSION_PATTERN', 'BRAND_IDENTITY_DETECTED', 'DOMAIN_MISMATCH_DETECTED', 'FREE_HOSTING_DETECTED'
       ].includes(event.type)),
       ...(brandEvent ? [brandEvent] : []),
@@ -282,12 +310,15 @@ if (chrome.webRequest && chrome.webRequest.onBeforeRequest) {
 
       const context = tabDomMetadata.get(details.tabId);
       if (!context || context.documentId !== details.documentId ||
-          !context.formMetadata.suspiciousForms?.some(form => form.hasPasswordField)) return;
+          !hasSensitiveForm(context.formMetadata)) return;
 
       const page = parseHttpUrl(context.url);
       const destination = parseHttpUrl(details.url);
       if (!page || !destination || details.initiator !== page.origin) return;
 
+      const settings = await getSettings();
+      if (!settings.protectionEnabled || !settings.enableDomAnalysis ||
+          tabDomMetadata.get(details.tabId)?.scope !== context.scope) return;
       const event = createNetworkSecurityEvent({
         tabId: details.tabId,
         frameId: details.frameId,
@@ -297,14 +328,16 @@ if (chrome.webRequest && chrome.webRequest.onBeforeRequest) {
         method: details.method,
         type: details.type,
         timeStamp: details.timeStamp
-      }, true, (await getSettings()).loginProviders);
+      }, true, settings.loginProviders);
 
       if (event.type !== 'CROSS_ORIGIN_REQUEST_OBSERVED' && !event.sensitiveSubmissionPattern) return;
       const alreadyObserved = globalEventStore.getTabEvents(details.tabId).some(previous =>
-        previous.documentId === event.documentId && previous.type === event.type &&
-        previous.destinationUrl === event.destinationUrl && previous.method === event.method
+        isCurrentObservation(previous, context) && previous.type === event.type &&
+        previous.destinationUrl === event.destinationUrl && previous.method === event.method &&
+        (!context.attempt || previous.timestamp >= context.attempt.at || event.timestamp > context.attempt.at+3000)
       );
       if (alreadyObserved) return;
+      observationScopes.set(event, context.scope);
       globalEventStore.recordEvent(event);
       performTabScan(details.tabId, context.url).catch(() => {});
 
@@ -490,6 +523,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     void tabnabbing.leave(tabId, page.origin).then(() => sendResponse({ saved: true }), () => sendResponse({ saved: false }));
     return true;
   }
+  if (message.type === 'LOGIN_ATTEMPT') {
+    const current=tabDomMetadata.get(sender.tab?.id);
+    const origin=parseHttpUrl(message.origin)?.origin;
+    const age=Date.now()-message.at;
+    if(sender.frameId===0 && sender.documentId && current?.documentId===sender.documentId &&
+       current.url===sender.url && hasSensitiveForm(current.formMetadata) && origin && origin===message.origin &&
+       Number.isFinite(message.at) && age>=0 && age<=3000){
+      current.attempt={origin,at:message.at};
+      // The request may have arrived before the content-script message.
+      performTabScan(sender.tab.id,current.url).catch(()=>{});
+    }
+    return false;
+  }
   if (message.type === 'LOGIN_CONTEXT' && sender.tab?.id != null) {
     getSettings().then(async settings=>{
       const info=inspectFrame(sender,settings);
@@ -553,7 +599,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     hiddenFieldCount: form.hiddenInputsCount,
     hasHttpDestination: form.hasHttpDestination
   }));
-      tabDomMetadata.set(tabId, { url, documentId: sender.documentId, formMetadata, socialMeta, formEvents });
+      const previousMetadata=tabDomMetadata.get(tabId);
+      const signature = JSON.stringify((formMetadata.suspiciousForms ?? []).filter(
+        form => hasSensitiveForm({suspiciousForms:[form]})
+      ).map(f => [f.action, f.method, f.hasPasswordField, f.hasCreditCardField, f.has2FAField,
+                  f.hasSubmittableSensitiveField, f.inputCount]));
+      const unchanged = previousMetadata?.url === url && previousMetadata.documentId === sender.documentId &&
+        previousMetadata.signature === signature;
+      const scope = unchanged ? previousMetadata.scope : {};
+      const attempt = unchanged ? previousMetadata.attempt : undefined;
+      tabDomMetadata.set(tabId, { url, documentId: sender.documentId, formMetadata, socialMeta,
+        formEvents, attempt, scope, signature });
 
       Promise.resolve(observation).then(() => performTabScan(tabId, url, formMetadata, socialMeta)).then(result => {
         sendResponse({ success: true, result });

@@ -120,7 +120,7 @@ function evaluateFormSecurity(pageUrl, formMeta, loginProviders = {}) {
       severity: "LOW",
       weight: 0,
       confidence: 0.55,
-      title: "Unexpected request while a password form was present",
+      title: "External request observed on a page with a sensitive form",
       description: "This request may be unrelated to the form; its contents were not inspected.",
       evidence: {
         destinations: [...observed]

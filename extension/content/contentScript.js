@@ -56,7 +56,33 @@
   /**
    * Safely inspects the DOM for forms, inputs, and structural social engineering text cues
    */
+  let retired = false;
+  function retireContext() {
+    if (retired) return;
+    retired = true;
+    currentAnalysis = null;
+    observer.disconnect();
+    clearInterval(navigationTimer);
+    clearTimeout(mutationTimeout);
+  }
+  function isActive() {
+    if (retired) return false;
+    try { if (globalThis.chrome?.runtime?.id) return true; } catch {}
+    retireContext();
+    return false;
+  }
+
+  function resolveWarningUrl(path) {
+    try { return chrome.runtime.getURL(path); }
+    catch (error) {
+      if (/Extension context invalidated/i.test(error?.message ?? '')) retireContext();
+      else throw error;
+      return null;
+    }
+  }
+
   function inspectPageDOM() {
+    if (!isActive()) return;
     lastScanTime = Date.now();
     try {
       const formMetadata = PhishGuardFormMetadata.extractDomMetadataFromDocument(
@@ -123,6 +149,7 @@
         formMetadata,
         socialMeta
          }, (response) => {
+        if (!isActive()) return;
         if (chrome.runtime.lastError || !response?.result) {
           if (lastReportedHash === stateHash) {
             lastReportedHash = '';
@@ -200,13 +227,14 @@
     characterData: true,
     attributes: true,
     attributeFilter: ['action', 'method', 'formaction', 'formmethod', 'type', 'name',
-            'id', 'autocomplete', 'form', 'href', 'aria-labelledby', 'aria-hidden', 'hidden', 'role']
+            'id', 'autocomplete', 'disabled', 'form', 'href', 'aria-labelledby', 'aria-hidden', 'hidden', 'role']
   };
   observer.observe(document.documentElement, observerOptions);
 
   let lastPageUrl = window.location.href;
 
   function checkNavigation() {
+    if (!isActive()) return;
     if (window.location.href === lastPageUrl) return;
 
     lastPageUrl = window.location.href;
@@ -227,14 +255,22 @@
 
   window.addEventListener('popstate', checkNavigation);
   window.addEventListener('hashchange', checkNavigation);
-  document.addEventListener('visibilitychange', () => {
+  document.addEventListener('visibilitychange', async () => {
+    if (!isActive()) return;
     if (document.hidden) {
-      chrome.runtime.sendMessage({ type: 'PHISHGUARD_TAB_HIDDEN' }).catch(() => {});
+      try {
+        await chrome.runtime.sendMessage({ type: 'PHISHGUARD_TAB_HIDDEN' });
+      } catch (error) {
+        // A reload may invalidate the sender before sendMessage returns a promise.
+        if (/Extension context invalidated/i.test(error?.message ?? '')) retireContext();
+        else console.warn('Could not report tab visibility', error);
+      }
     } else {
       inspectPageDOM();
     }
   });
-  setInterval(checkNavigation, 1000);
+  const navigationTimer = setInterval(checkNavigation, 1000);
+  if (!isActive()) return;
 
   inspectPageDOM();
   // Message listener for in-page security alerts from background
@@ -340,10 +376,11 @@
       font-size: 12px;
     `;
     detailsBtn.onclick = () => {
-      const warningUrl = chrome.runtime.getURL(
+      if (!isActive()) return;
+      const warningUrl = resolveWarningUrl(
         `warning/warning.html?url=${encodeURIComponent(analysis.url)}&score=${analysis.score}&verdict=${analysis.verdict}&domain=${encodeURIComponent(analysis.domain)}`
       );
-      window.location.href = warningUrl;
+      if (warningUrl) window.location.href = warningUrl;
     };
 
     const dismissBtn = document.createElement('button');
@@ -501,10 +538,11 @@
       font-size: 13px;
     `;
     detailsBtn.onclick = () => {
-      const warningUrl = chrome.runtime.getURL(
+      if (!isActive()) return;
+      const warningUrl = resolveWarningUrl(
         `warning/warning.html?url=${encodeURIComponent(analysis.url)}&score=${analysis.score}&verdict=${analysis.verdict}&domain=${encodeURIComponent(analysis.domain)}`
       );
-      window.location.href = warningUrl;
+      if (warningUrl) window.location.href = warningUrl;
     };
 
     const continueBtn = document.createElement('button');

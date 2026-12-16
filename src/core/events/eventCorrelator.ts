@@ -357,9 +357,9 @@ export function correlateSecurityEvents(input: CorrelatorInput): CorrelatedThrea
       severity: 'MEDIUM',
       weight: 48,
       title: 'Multi-Hop Redirect Trampoline',
-      explanation: 'Navigation routed through multiple intermediary URL shorteners.'
+      explanation: 'Multiple navigation locations were observed. Check the final destination.'
     });
-    reasons.push('Navigation traversed an obfuscated multi-hop redirect chain.');
+    reasons.push('Navigation included multiple recorded locations.');
   }
 
   // Clean baseline if no suspicious indicators fired

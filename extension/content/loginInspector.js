@@ -13,7 +13,7 @@
       notice=document.createElement('div');
       const box=notice.attachShadow({mode:'closed'}), line=document.createElement('aside');
       line.setAttribute('role','alert');line.style.cssText='position:fixed;bottom:0;left:0;right:0;padding:10px;background:#fff3cd;color:#301d00;z-index:2147483647;font:14px sans-serif';
-      line.textContent='PhishGuard: login field owner: '+(context.frame||'unverified')+'. Top page: '+(context.top||'unverified')+'. Verify before typing.';
+      line.textContent='PhishGuard: sensitive field owner: '+(context.frame||'unverified')+'. Top page: '+(context.top||'unverified')+'. Verify before typing.';
       box.append(line);document.documentElement.append(notice);
     } catch {if(n===sequence)context=null;}
   }
@@ -27,17 +27,32 @@
   chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local' && changes.settings){latestRisk=null;context=null;refresh();}});
   document.addEventListener('focusin',e=>{
     const field=e.composedPath()[0];
-    if(field?.matches?.('input[type=password],input[autocomplete=one-time-code],input[name*="otp" i]'))refresh(field); else clear();
+    if(PhishGuardLoginGate.isSensitive(field))refresh(field); else clear();
   },true);
   document.addEventListener('focusout',clear,true);
   const checkSubmit=(e,early)=>PhishGuardLoginGate.guard(e,context,
     !!context?.highRisk || !!globalThis.PhishGuardPageHighRisk?.(),msg=>window.confirm(msg),early);
+  async function reportAttempt(origin) {
+    try {
+      await chrome.runtime.sendMessage({type:'LOGIN_ATTEMPT',origin,at:Date.now()});
+    } catch (error) {
+      if (/Extension context invalidated/i.test(error?.message ?? '')) clear();
+      else console.warn('Could not report form attempt', error);
+    }
+  }
   const pending = new WeakMap();
   window.addEventListener('submit',e=>{
     checkSubmit(e,true);
     if(e.defaultPrevented || !e.target?.elements || context?.enabled===false) return;
     const form=e.target;
     pending.set(form,e);
+    if(context?.enabled && window===window.top && Array.from(form.elements).some(
+      field=>PhishGuardLoginGate.isSensitive(field) && !field.matches(':disabled'))) {
+      const target=PhishGuardLoginGate.snapshot(form,e.submitter);
+      if(target.origin && target.method!=='dialog'){
+        reportAttempt(target.origin);
+      }
+    }
     setTimeout(()=>{if(pending.get(form)===e) pending.delete(form);},0);
   },true);
   // Synchronous bubble check still runs before the browser's default action.
