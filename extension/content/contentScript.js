@@ -326,6 +326,10 @@
     if (isWarningDismissedForSession) return;
     if (!analysis || analysis.score < 40) return;
 
+    if (analysis.managedPortal === true) {
+      renderSuspiciousTopBanner(analysis);
+      return;
+    }
     if (analysis.score >= 60 || analysis.verdict === 'DANGEROUS' || analysis.verdict === 'HIGH_RISK') {
       renderHighRiskOverlayModal(analysis);
     } else if (analysis.score >= 40 || analysis.verdict === 'SUSPICIOUS') {
@@ -338,11 +342,12 @@
    */
   function renderSuspiciousTopBanner(analysis) {
     const existing = document.getElementById('phishguard-warning-banner');
-    if (existing && (!analysis.tabnabbingReason || existing.dataset.tabnabbing)) return;
+    if (existing && existing.dataset.managed === String(!!analysis.managedPortal) && (!analysis.tabnabbingReason || existing.dataset.tabnabbing)) return;
     existing?.remove();
 
     const banner = document.createElement('div');
     banner.id = 'phishguard-warning-banner';
+    banner.dataset.managed = String(!!analysis.managedPortal);
     banner.setAttribute('role', 'alert');
     if (analysis.tabnabbingReason) banner.dataset.tabnabbing = 'true';
     banner.style.cssText = `
@@ -376,7 +381,7 @@
       ? (analysis.tabnabbingConfirmedRisk ? 'PhishGuard Tabnabbing warning: ' : 'PhishGuard tab changed: ')
       : 'PhishGuard Caution: ';
     
-    const bodyText = document.createTextNode(analysis.tabnabbingReason
+    const bodyText = document.createTextNode(analysis.managedPortal ? "Network login matches the administrator policy. Stop if Chrome reports Not secure." : analysis.tabnabbingReason
       ? `${analysis.tabnabbingReason} Verify the site before entering your password or one-time code.`
       : `This site has unverified or suspicious characteristics (Risk Score: ${analysis.score}/100). Exercise caution before entering passwords.`);
 
@@ -419,7 +424,7 @@
       font-size: 14px;
     `;
     dismissBtn.onclick = () => {
-      isWarningDismissedForSession = true;
+      if (!analysis.managedPortal) isWarningDismissedForSession = true;
       banner.remove();
     };
 

@@ -3807,6 +3807,51 @@
       }
     }
   }
+  var portalReturns = /* @__PURE__ */ new Map();
+  function privateLoginUrl(raw) {
+    const u = parseHttpUrl(raw);
+    if (!u || u.protocol !== "https:" || u.username || u.password || u.search || u.hash) return null;
+    if (!/^\d+\.\d+\.\d+\.\d+$/.test(u.hostname)) return null;
+    const ip = u.hostname.split(".").map(Number);
+    if (ip.length !== 4 || ip.some((x) => !Number.isInteger(x)) || !(ip[0] === 10 || ip[0] === 192 && ip[1] === 168 || ip[0] === 172 && ip[1] >= 16 && ip[1] <= 31)) return null;
+    return u.origin + u.pathname;
+  }
+  function portalCandidate(analysis) {
+    const url = privateLoginUrl(analysis.url);
+    const f = analysis.features?.form;
+    if (!url || !f?.hasPasswordInput || f.hasCreditCardInput || f.hasSsnInput || f.has2FAInput || f.hasHiddenCredentialFields || analysis.tabnabbingReason || analysis.features?.reputation?.isBlocklisted || analysis.score !== 95 || analysis.signals.length !== 3 || !["SIGNAL_IP_HOST", "SIGNAL_PASSWORD_INPUT_PRESENT", "SIGNAL_COMPOUND_IP_LOGIN"].every((id) => analysis.signals.some((sig) => sig.id === id))) return null;
+    const forms = f.suspiciousForms?.filter((x) => x.hasSensitiveField || x.hasPasswordField);
+    if (forms?.length !== 1) return null;
+    const form = forms[0];
+    return form.hasPasswordField && form.hasHttpDestination && form.method === "POST" && form.action === new URL(url).origin && !form.isCrossOrigin && !form.isInsecureHttp ? url : null;
+  }
+  var portalTLS = /* @__PURE__ */ new Map();
+  function observePortalTLS(d) {
+    if (d.tabId < 0 || d.frameId !== 0 || d.type !== "main_frame") return;
+    portalTLS.delete(d.tabId);
+    const tls = d.securityInfo;
+    const pin = tls?.certificates?.[0]?.fingerprint?.sha256?.replaceAll(":", "").toLowerCase();
+    if (!d.documentId || !privateLoginUrl(d.url) || d.statusCode !== 200 || d.fromCache || tls?.state !== "secure" || !/^[a-f0-9]{64}$/.test(pin)) return;
+    portalTLS.set(d.tabId, { doc: d.documentId, url: privateLoginUrl(d.url), pin });
+  }
+  try {
+    chrome.webRequest?.onHeadersReceived?.addListener(
+      observePortalTLS,
+      { urls: ["https://*/*"], types: ["main_frame"] },
+      ["securityInfo"]
+    );
+  } catch {
+  }
+  async function managedPortal(tabId, portal, navigation, cached) {
+    const proof = portalTLS.get(tabId);
+    if (!proof || proof.url !== portal || proof.doc !== navigation?.documentId || proof.doc !== cached?.documentId || privateLoginUrl(cached.url) !== portal || privateLoginUrl(navigation.url) !== portal) return false;
+    try {
+      const { ApprovedPortal, PortalCertificateSHA256 } = await chrome.storage.managed.get(["ApprovedPortal", "PortalCertificateSHA256"]);
+      return ApprovedPortal === portal && proof.pin === PortalCertificateSHA256 && portalTLS.get(tabId) === proof && tabDocuments.get(tabId) === navigation && tabDomMetadata.get(tabId) === cached;
+    } catch {
+      return false;
+    }
+  }
   async function performTabScan(tabId, url, formMetadata = null, socialMeta = null) {
     if (!url || url.startsWith("chrome://") || url.startsWith("chrome-extension://") || url.startsWith("about:") || url.startsWith("edge://")) {
       return null;
@@ -3833,6 +3878,14 @@
       formMetadata = { ...formMetadata, observedDestinations };
     }
     const analysis = analyzePageSecurity(url, formMetadata, redirectData, settings, socialMeta, downloadContext);
+    if (privateLoginUrl(url)) {
+      const ip = analysis.signals.find((sig) => sig.id === "SIGNAL_IP_HOST");
+      if (ip) {
+        const previous = ip.description;
+        ip.description = "Private network address. Wi-Fi portals can use IP addresses, but this does not verify the network owner. Stop if Chrome reports Not secure.";
+        analysis.reasons = analysis.reasons.map((reason) => reason === previous ? ip.description : reason);
+      }
+    }
     const requestSignal = analysis.signals.find((s) => s.id === "SIGNAL_POTENTIAL_JS_CREDENTIAL_SUBMISSION");
     const attempt = cached?.attempt;
     if (requestSignal && attempt && cached.url === url && tabEvents.some((event) => isCurrentObservation(event, cached) && event.timestamp >= attempt.at && event.timestamp <= attempt.at + 3e3 && event.destinationUrl !== attempt.origin && requestSignal.evidence.destinations.includes(event.destinationUrl))) {
@@ -3896,6 +3949,18 @@
         };
       }
     }
+    const portal = portalCandidate(analysis);
+    const managed = Boolean(portal && !correlationRaisedScore && !brandEvent && settings.enableDomAnalysis && !formMetadata?.observedDestinations?.length && await managedPortal(tabId, portal, navigation, cached));
+    if (managed) {
+      analysis.managedPortal = true;
+      analysis.reasons.unshift("Administrator-approved portal and matching TLS certificate. The form is still monitored.");
+    }
+    const pass = portalReturns.get(tabId);
+    const authorizedReturn = portal && pass && pass.until > Date.now() && pass.url === portal && pass.doc && pass.doc === navigation?.documentId && cached?.documentId === pass.doc && !correlationRaisedScore;
+    if (pass && (pass.until <= Date.now() || pass.doc && formMetadata && !authorizedReturn)) {
+      portalReturns.delete(tabId);
+    }
+    if (portal && !correlationRaisedScore) analysis.privateLoginCandidate = true;
     analysis.timeline = finalizeSecurityTimeline(
       analysis,
       correlationRaisedScore ? correlated.reasons[0] ?? "Related security evidence increased the assessment." : void 0,
@@ -3924,7 +3989,7 @@
         });
       } catch {
       }
-      if (analysis.score >= settings.blockThreshold) {
+      if (analysis.score >= settings.blockThreshold && !authorizedReturn && !managed) {
         if (tabDocuments.get(tabId) === navigation) {
           try {
             await chrome.tabs.update(tabId, { url: warningUrl });
@@ -3996,6 +4061,7 @@
   chrome.webNavigation.onBeforeNavigate.addListener((details) => {
     if (details.frameId !== 0) return;
     const tabId = details.tabId;
+    portalTLS.delete(tabId);
     tabDomMetadata.delete(tabId);
     const existingHistory = tabRedirectHistory.get(tabId);
     if (!existingHistory) {
@@ -4014,6 +4080,11 @@
     });
     const tabId = details.tabId;
     const navigation = { url: details.url, documentId: details.documentId };
+    const pending = portalReturns.get(tabId);
+    if (pending) {
+      if (!pending.doc && details.documentId && pending.until > Date.now() && privateLoginUrl(details.url) === pending.url) pending.doc = details.documentId;
+      else portalReturns.delete(tabId);
+    }
     tabDocuments.set(tabId, navigation);
     const trackedActive = activeTabsByWindow.get(tabWindows.get(tabId));
     const activity = trackedActive == null ? chrome.tabs.get(tabId).then((tab) => tab?.active !== false).catch(() => true) : Promise.resolve(trackedActive === tabId);
@@ -4115,6 +4186,8 @@
     return scan;
   });
   chrome.tabs.onRemoved.addListener((tabId) => {
+    portalTLS.delete(tabId);
+    portalReturns.delete(tabId);
     const windowId = tabWindows.get(tabId);
     if (activeTabsByWindow.get(windowId) === tabId) activeTabsByWindow.delete(windowId);
     tabWindows.delete(tabId);
@@ -4133,6 +4206,24 @@
     globalEventStore.clearTab(tabId);
   });
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message.type === "RETURN_TO_PRIVATE_LOGIN") {
+      const id = sender.tab?.id;
+      const fromWarning = sender.frameId === 0 && sender.url?.split("?")[0] === chrome.runtime.getURL("warning/warning.html");
+      if (!fromWarning || !Number.isInteger(id)) {
+        sendResponse(false);
+        return false;
+      }
+      getSessionData("warning_" + id).then((record) => {
+        const url = record?.privateLoginCandidate && portalCandidate(record);
+        if (!url || record.url !== message.url || Date.now() - record.timestamp > 12e4) {
+          sendResponse(false);
+          return;
+        }
+        portalReturns.set(id, { url, until: Date.now() + 12e4 });
+        sendResponse(true);
+      }).catch(() => sendResponse(false));
+      return true;
+    }
     if (message.type === "PHISHGUARD_TAB_HIDDEN") {
       const tabId = sender.tab?.id;
       const page = parseHttpUrl(sender.url);

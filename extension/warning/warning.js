@@ -2,6 +2,7 @@ import { DEFAULT_SETTINGS } from '../config/rules.js';
 
 let targetUrl = '';
 let targetDomain = '';
+let privateLogin = false;
 
 document.addEventListener('DOMContentLoaded', async () => {
   const urlParams = new URLSearchParams(window.location.search);
@@ -16,6 +17,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   document.getElementById('targetUrl').textContent = targetUrl;
 
+  // Do not offer a domain-wide dismissal while the original assessment is loading.
+  const proceed = document.getElementById('bypassBtn');
+  proceed.disabled = true;
   // Setup buttons
   document.getElementById('safetyBtn').addEventListener('click', () => {
     window.history.back();
@@ -31,6 +35,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   document.getElementById('bypassBtn').addEventListener('click', async () => {
+    if (privateLogin) {
+      if (!window.confirm('Only continue if IT confirmed this exact address. Stop if Chrome shows Not secure or a certificate warning. Open this page once?')) return;
+      const ok = await chrome.runtime.sendMessage({ type: 'RETURN_TO_PRIVATE_LOGIN', url: targetUrl }).catch(() => false);
+      if (ok) window.location.replace(targetUrl);
+      else document.querySelector('.advanced-warning').textContent = 'Approval expired. Reopen the verified portal from the network sign-in page.';
+      return;
+    }
     chrome.runtime.sendMessage({
       type: 'DISMISS_WARNING_FOR_DOMAIN',
       domain: targetDomain
@@ -57,6 +68,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Run full analysis to display all signals and evidence
   await loadSignals();
+  proceed.disabled = false;
 });
 
 async function loadSignals() {
@@ -84,6 +96,16 @@ async function loadSignals() {
   document.getElementById('targetScore').textContent =
     `${analysis.score} / 100`;
 
+  if (analysis.privateLoginCandidate) {
+    privateLogin = true;
+    document.querySelector('.warning-title').textContent = 'Verify this private network login';
+    document.querySelector('.warning-statement').textContent =
+      'This could be a Wi-Fi sign-in page. A private IP and a password field do not identify the network owner. Verify the exact address with IT.';
+    document.querySelector('.advanced-warning').textContent =
+      'Stop if Chrome shows Not secure. Opening once keeps the risk score, submission checks and other tabs protected. Approval expires after two minutes or navigation.';
+    document.getElementById('bypassBtn').textContent = 'Open verified page once';
+    document.getElementById('allowlistBtn').hidden = true;
+  }
   riskBadge.textContent =
     analysis.verdict === 'DANGEROUS'
       ? 'CRITICAL RISK'
