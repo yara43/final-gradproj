@@ -147,7 +147,7 @@ function extractUrlFeatures(rawUrl) {
       evidence: { tld }
     });
   }
-  const searchTokens = (hostname + '/' + path).toLowerCase().split(/[^a-z0-9]+/);
+  const searchTokens = (hostname + "/" + path).toLowerCase().split(/[^a-z0-9]+/);
   const matchedKeywords = [];
   for (const kw of SUSPICIOUS_KEYWORDS) {
     if (searchTokens.includes(kw)) {
@@ -157,7 +157,7 @@ function extractUrlFeatures(rawUrl) {
   if (matchedKeywords.length >= 2) {
     const isMainDomainKeyword = matchedKeywords.includes(effectiveDomain.split(".")[0]);
     const hostnameTerms = hostname.toLowerCase().split(/[^a-z0-9]+/);
-    const weight = matchedKeywords.filter(kw => hostnameTerms.includes(kw)).length >= 2 ? (isMainDomainKeyword ? 18 : 28) : 0;
+    const weight = matchedKeywords.filter((kw) => hostnameTerms.includes(kw)).length >= 2 ? isMainDomainKeyword ? 18 : 28 : 0;
     signals.push({
       id: "SIGNAL_SUSPICIOUS_KEYWORDS",
       category: "URL_STRUCTURE",
