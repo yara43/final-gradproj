@@ -87,9 +87,7 @@ function evaluateFormSecurity(pageUrl, formMeta, loginProviders = {}) {
     });
   }
   if (submissions.some(
-    ({ form }) => form.method.toUpperCase() === "GET" &&
-      (form.hasSubmittableSensitiveField === true ||
-       (form.hasSubmittableSensitiveField === void 0 && form.hasSubmittablePasswordField !== false))
+    ({ form }) => form.method.toUpperCase() === "GET" && (form.hasSubmittableSensitiveField === true || form.hasSubmittableSensitiveField === void 0 && form.hasSubmittablePasswordField !== false)
   )) {
     signals.push({
       id: "SIGNAL_PASSWORD_FORM_GET",

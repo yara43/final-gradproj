@@ -20,7 +20,7 @@ function createNetworkSecurityEvent(obs, hasActiveCredentialForm = false, loginP
   const destOrigin = httpOrigin(obs.requestUrl);
   const isCrossOrigin = !!destOrigin && pageOrigin !== destOrigin;
   const isTrustedFederated = approvedProviders(pageOrigin, loginProviders).includes(destOrigin ?? "");
-  const isWrite = ['POST', 'PUT', 'PATCH'].includes(obs.method.toUpperCase());
+  const isWrite = ["POST", "PUT", "PATCH"].includes(obs.method.toUpperCase());
   const sensitiveSubmissionPattern = false;
   const coincidentRequest = isCrossOrigin && isWrite && hasActiveCredentialForm && !isTrustedFederated;
   let severity = "SAFE";

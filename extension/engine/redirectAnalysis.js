@@ -1,30 +1,26 @@
 import { KNOWN_URL_SHORTENERS } from '../config/brands.js';
 import { approvedProviders } from '../config/loginPolicy.js';
 import { parseDomainHost } from './domainParser.js';
-
-// Evaluate every recorded origin. A shared site never grants permission to send credentials.
 function relatedRoute(data, page, providers) {
   try {
     if (data.hopCount !== data.hops.length || data.hasShortener || data.hasUrlShortener) return null;
     const end = new URL(page);
-    const hops = data.hops.map(h => new URL(h.url));
-    if (hops[0].href !== new URL(data.initialUrl).href ||
-        hops[hops.length-1].href !== new URL(data.finalUrl).href ||
-        new URL(data.finalUrl).origin !== end.origin) return null;
+    const hops = data.hops.map((h) => new URL(h.url));
+    if (hops[0].href !== new URL(data.initialUrl).href || hops[hops.length - 1].href !== new URL(data.finalUrl).href || new URL(data.finalUrl).origin !== end.origin) return null;
     const approved = approvedProviders(end.origin, providers);
     const site = parseDomainHost(end.hostname).registeredDomain;
     let related = false;
     for (const hop of hops) {
-      if (hop.protocol !== 'https:' || hop.username || hop.password ||
-          KNOWN_URL_SHORTENERS.some(s => hop.hostname === s || hop.hostname.endsWith('.' + s))) return null;
+      if (hop.protocol !== "https:" || hop.username || hop.password || KNOWN_URL_SHORTENERS.some((s) => hop.hostname === s || hop.hostname.endsWith("." + s))) return null;
       if (hop.origin === end.origin || approved.includes(hop.origin)) continue;
       if (hop.port !== end.port || parseDomainHost(hop.hostname).registeredDomain !== site) return null;
       related = true;
     }
-    return related ? 'same-site' : 'same-origin or approved';
-  } catch { return null; }
+    return related ? "same-site" : "same-origin or approved";
+  } catch {
+    return null;
+  }
 }
-
 function analyzeRedirectChain(redirectData, currentPage = "", providers = {}, isLogin = Boolean(currentPage)) {
   const signals = [];
   if (!redirectData || !redirectData.hops || redirectData.hops.length <= 1) {
@@ -34,11 +30,15 @@ function analyzeRedirectChain(redirectData, currentPage = "", providers = {}, is
   if (hopCount >= 3) {
     const route = currentPage && relatedRoute(redirectData, currentPage, isLogin ? providers : {});
     if (route) {
-      if (route === 'same-site') signals.push({
-        id: isLogin ? 'SIGNAL_RELATED_LOGIN_REDIRECT' : 'SIGNAL_RELATED_SITE_REDIRECT', category: 'REDIRECT_CHAIN',
-        type: 'MULTI_HOP_REDIRECT_CHAIN', severity: 'LOW', weight: 6, confidence: 0.5,
-        title: isLogin ? 'Login navigation across related HTTPS origins' : 'Navigation across related HTTPS origins',
-        description: 'The chain includes a related subdomain. Form destinations are verified separately.',
+      if (route === "same-site") signals.push({
+        id: isLogin ? "SIGNAL_RELATED_LOGIN_REDIRECT" : "SIGNAL_RELATED_SITE_REDIRECT",
+        category: "REDIRECT_CHAIN",
+        type: "MULTI_HOP_REDIRECT_CHAIN",
+        severity: "LOW",
+        weight: 6,
+        confidence: 0.5,
+        title: isLogin ? "Login navigation across related HTTPS origins" : "Navigation across related HTTPS origins",
+        description: "The chain includes a related subdomain. Form destinations are verified separately.",
         evidence: { hopCount }
       });
       return signals;
