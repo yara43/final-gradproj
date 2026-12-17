@@ -165,10 +165,15 @@ function observePortalTLS(d) {
       d.fromCache || tls?.state !== 'secure' || !/^[a-f0-9]{64}$/.test(pin)) return;
   portalTLS.set(d.tabId, {doc:d.documentId, url:privateLoginUrl(d.url), pin});
 }
-try {
-  chrome.webRequest?.onHeadersReceived?.addListener(observePortalTLS,
-    {urls:['https://*/*'],types:['main_frame']}, ['securityInfo']);
-} catch { /* Older Chrome versions retain normal protection. */ }
+// Chrome logs an error even if registration is caught. Only an explicitly
+// configured lab build may request this flag-gated API. Without TLS evidence
+// managedPortal returns false and the normal warning remains in effect.
+if (typeof __PG_EXPERIMENTAL_TLS__ !== 'undefined' && __PG_EXPERIMENTAL_TLS__ === true) {
+  try {
+    chrome.webRequest?.onHeadersReceived?.addListener(observePortalTLS,
+      {urls:['https://*/*'],types:['main_frame']}, ['securityInfo']);
+  } catch { /* No verified TLS evidence. */ }
+}
 
 async function managedPortal(tabId, portal, navigation, cached) {
   const proof = portalTLS.get(tabId);

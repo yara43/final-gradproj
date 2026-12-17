@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 const listener=()=>({addListener(){}});let receive, commit, activate;
 let settings;
+// Chrome can expose the enum but reject registration unless a developer flag is enabled.
+const headerRequests = [];
+const onHeadersReceived = {addListener(_callback, _filter, options) {
+  headerRequests.push(...(options || []));
+}};
 const browserTabs = new Map();
 const sessionValues = {};
 const session = {
@@ -8,7 +13,7 @@ const session = {
   async set(values) { Object.assign(sessionValues, values); },
   async remove(key) { delete sessionValues[key]; }
 };
-const storage={async get(key){return key === "settings" ? { settings } : {}},async set(){}};globalThis.chrome={storage:{local:storage,session},runtime:{onInstalled:listener(),onMessage:{addListener(f){receive=f}},getURL:x=>x},action:{setBadgeText(){},setBadgeBackgroundColor(){}},webNavigation:{onBeforeNavigate:listener(),onCommitted:{addListener(f){commit=f}}},tabs:{async get(id){return browserTabs.get(id)},onActivated:{addListener(f){activate=f}},onRemoved:listener(),sendMessage(){},update(){}},webRequest:{onBeforeRequest:listener()},downloads:{onCreated:listener()}};
+const storage={async get(key){return key === "settings" ? { settings } : {}},async set(){}};globalThis.chrome={storage:{local:storage,session},runtime:{onInstalled:listener(),onMessage:{addListener(f){receive=f}},getURL:x=>x},action:{setBadgeText(){},setBadgeBackgroundColor(){}},webNavigation:{onBeforeNavigate:listener(),onCommitted:{addListener(f){commit=f}}},tabs:{async get(id){return browserTabs.get(id)},onActivated:{addListener(f){activate=f}},onRemoved:listener(),sendMessage(){},update(){}},webRequest:{onHeadersReceived,OnHeadersReceivedOptions:{SECURITY_INFO:'securityInfo'},onBeforeRequest:listener()},downloads:{onCreated:listener()}};
 globalThis.fetch=async()=>({ok:false});await import('../extension/background/serviceWorker.js');
 async function reportForm(tabId, url, formMetadata, documentId = String(tabId)) {
   return new Promise(resolve => receive(
@@ -40,3 +45,8 @@ for (const [label,urls,expected] of [
   assert.equal(result.verdict,expected===48?'SUSPICIOUS':'SAFE',label);
   assert.equal(result.signals.some(s=>s.id==='SIGNAL_LONG_REDIRECT_CHAIN'),expected===48,label);
 }
+
+assert.ok(!headerRequests.includes('securityInfo'), 'Source requested developer-only TLS metadata');
+await import('../extension/background/worker.bundle.js');
+assert.ok(!headerRequests.includes('securityInfo'), 'Packaged worker requested developer-only TLS metadata');
+console.log('PASS standard worker startup without developer-only securityInfo');

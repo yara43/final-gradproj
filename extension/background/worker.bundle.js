@@ -3834,13 +3834,15 @@
     if (!d.documentId || !privateLoginUrl(d.url) || d.statusCode !== 200 || d.fromCache || tls?.state !== "secure" || !/^[a-f0-9]{64}$/.test(pin)) return;
     portalTLS.set(d.tabId, { doc: d.documentId, url: privateLoginUrl(d.url), pin });
   }
-  try {
-    chrome.webRequest?.onHeadersReceived?.addListener(
-      observePortalTLS,
-      { urls: ["https://*/*"], types: ["main_frame"] },
-      ["securityInfo"]
-    );
-  } catch {
+  if (typeof __PG_EXPERIMENTAL_TLS__ !== "undefined" && __PG_EXPERIMENTAL_TLS__ === true) {
+    try {
+      chrome.webRequest?.onHeadersReceived?.addListener(
+        observePortalTLS,
+        { urls: ["https://*/*"], types: ["main_frame"] },
+        ["securityInfo"]
+      );
+    } catch {
+    }
   }
   async function managedPortal(tabId, portal, navigation, cached) {
     const proof = portalTLS.get(tabId);
