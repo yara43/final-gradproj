@@ -64,6 +64,7 @@ export interface FormAnalysisMetadata {
     has2FAField?: boolean;
     hasHttpDestination?: boolean;
       hasSubmittablePasswordField?: boolean;
+      hasSubmittableSensitiveField?: boolean;
     hasPasswordField: boolean;
     inputCount: number;
     hiddenInputsCount: number;

@@ -39,7 +39,7 @@ export function evaluateFormSecurity(
   const submissions = (formMeta.suspiciousForms || []).flatMap(form => {
 
     if (
-      !form.hasPasswordField ||
+      !(form.hasSensitiveField ?? form.hasPasswordField) ||
       form.hasHttpDestination === false ||
       form.method.toUpperCase() === 'DIALOG'
     ) return [];
@@ -140,7 +140,9 @@ export function evaluateFormSecurity(
 
   if (
     submissions.some(
-      ({ form }) => form.method.toUpperCase() === 'GET' && form.hasSubmittablePasswordField !== false
+      ({ form }) => form.method.toUpperCase() === 'GET' &&
+        (form.hasSubmittableSensitiveField === true ||
+         (form.hasSubmittableSensitiveField === undefined && form.hasSubmittablePasswordField !== false))
     )
   ) {
     signals.push({
@@ -149,8 +151,8 @@ export function evaluateFormSecurity(
       type: 'PASSWORD_FORM_GET_SUBMISSION',
       severity: 'MEDIUM',
       weight: 25,
-      title: 'Password form is configured for GET',
-      description: 'Native submission could put a named password field in the URL. JavaScript may override submission; transmission has not been confirmed.',
+      title: 'Sensitive form is configured for GET',
+      description: 'Native submission could put a named sensitive field in the URL. JavaScript may override submission; transmission has not been confirmed.',
       confidence: 0.7
     });
   }
@@ -159,7 +161,7 @@ export function evaluateFormSecurity(
 
   const observed = new Set<string>();
 
-  if (page && formMeta.hasPasswordInput) {
+  if (page && (formMeta.hasPasswordInput || formMeta.hasCreditCardInput || formMeta.hasSsnInput || formMeta.has2FAInput)) {
 
     for (const raw of formMeta.observedDestinations ?? []) {
 
@@ -191,7 +193,7 @@ export function evaluateFormSecurity(
       severity: "LOW",
       weight: 0,
       confidence: 0.55,
-      title: 'Unexpected request while a password form was present',
+      title: 'External request observed on a page with a sensitive form',
       description: 'This request may be unrelated to the form; its contents were not inspected.',
       evidence: {
         destinations: [...observed]

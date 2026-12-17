@@ -18,6 +18,15 @@ const tabScanResults = new Map();
 const tabRedirectHistory = new Map();
 const tabDownloadContexts = new Map();
 const tabDomMetadata = new Map();
+// Associate observations with a document and its current set of sensitive forms.
+// No field names, values or request bodies are used for this check.
+const hasSensitiveForm = meta => meta?.suspiciousForms?.some(form =>
+  form.hasSensitiveField ?? (form.hasPasswordField || form.hasCreditCardField || form.has2FAField));
+const observationScopes = new WeakMap();
+const isCurrentObservation = (event, context) =>
+  event.type === 'CROSS_ORIGIN_REQUEST_OBSERVED' &&
+  event.documentId === context.documentId && observationScopes.get(event) === context.scope;
+
 const tabDocuments = new Map();
 const tabnabbing = createTabnabbingTracker(chrome.storage.session);
 const activationScans = new Map();
@@ -75,7 +84,7 @@ async function setSessionData(key, value) {
  * Update Extension Badge based on 5-Tier Security Verdict
  * SAFE (0-19), LOW_RISK (20-39), SUSPICIOUS (40-59), HIGH_RISK (60-79), DANGEROUS (80-100)
  */
-function updateBadge(tabId, verdict, score) {
+async function updateBadge(tabId, verdict, score) {
   if (!tabId || tabId < 0) return;
 
   let badgeText = '';
@@ -100,16 +109,81 @@ function updateBadge(tabId, verdict, score) {
   }
 
   try {
-    chrome.action.setBadgeText({ tabId, text: badgeText });
-    chrome.action.setBadgeBackgroundColor({ tabId, color: badgeColor });
-  } catch {
-    // Tab may have closed
+    await Promise.all([
+      chrome.action.setBadgeText({ tabId, text: badgeText }),
+      chrome.action.setBadgeBackgroundColor({ tabId, color: badgeColor })
+    ]);
+  } catch (error) {
+    // A tab may disappear while Chrome is applying the badge.
+    if (!/No tab with id/i.test(error?.message ?? '')) {
+      console.warn('Badge update failed', error);
+    }
   }
 }
 
 /**
  * Main Analysis Coordinator for a given Tab URL
  */
+// A private address is not a trust anchor. Permit only an explicit, short-lived
+// return from our own warning to one document. Never change the page score.
+const portalReturns = new Map();
+function privateLoginUrl(raw) {
+  const u = parseHttpUrl(raw);
+  if (!u || u.protocol !== 'https:' || u.username || u.password || u.search || u.hash) return null;
+  if (!/^\d+\.\d+\.\d+\.\d+$/.test(u.hostname)) return null;
+  const ip = u.hostname.split('.').map(Number);
+  if (ip.length !== 4 || ip.some(x => !Number.isInteger(x)) ||
+      !(ip[0] === 10 || (ip[0] === 192 && ip[1] === 168) ||
+        (ip[0] === 172 && ip[1] >= 16 && ip[1] <= 31))) return null;
+  return u.origin + u.pathname;
+}
+
+function portalCandidate(analysis) {
+  const url = privateLoginUrl(analysis.url);
+  const f = analysis.features?.form;
+  if (!url || !f?.hasPasswordInput || f.hasCreditCardInput || f.hasSsnInput ||
+      f.has2FAInput || f.hasHiddenCredentialFields || analysis.tabnabbingReason ||
+      analysis.features?.reputation?.isBlocklisted || analysis.score !== 95 ||
+      analysis.signals.length !== 3 ||
+      !['SIGNAL_IP_HOST','SIGNAL_PASSWORD_INPUT_PRESENT','SIGNAL_COMPOUND_IP_LOGIN']
+        .every(id => analysis.signals.some(sig => sig.id === id))) return null;
+  const forms = f.suspiciousForms?.filter(x => x.hasSensitiveField || x.hasPasswordField);
+  if (forms?.length !== 1) return null;
+  const form = forms[0];
+  return form.hasPasswordField && form.hasHttpDestination && form.method === 'POST' &&
+    form.action === new URL(url).origin && !form.isCrossOrigin && !form.isInsecureHttp ? url : null;
+}
+
+// Trust is scoped to the exact main document, never inferred from page branding.
+const portalTLS = new Map();
+function observePortalTLS(d) {
+  if (d.tabId < 0 || d.frameId !== 0 || d.type !== 'main_frame') return;
+  portalTLS.delete(d.tabId);
+  const tls = d.securityInfo;
+  const pin = tls?.certificates?.[0]?.fingerprint?.sha256?.replaceAll(':','').toLowerCase();
+  if (!d.documentId || !privateLoginUrl(d.url) || d.statusCode !== 200 ||
+      d.fromCache || tls?.state !== 'secure' || !/^[a-f0-9]{64}$/.test(pin)) return;
+  portalTLS.set(d.tabId, {doc:d.documentId, url:privateLoginUrl(d.url), pin});
+}
+try {
+  chrome.webRequest?.onHeadersReceived?.addListener(observePortalTLS,
+    {urls:['https://*/*'],types:['main_frame']}, ['securityInfo']);
+} catch { /* Older Chrome versions retain normal protection. */ }
+
+async function managedPortal(tabId, portal, navigation, cached) {
+  const proof = portalTLS.get(tabId);
+  if (!proof || proof.url !== portal || proof.doc !== navigation?.documentId ||
+      proof.doc !== cached?.documentId || privateLoginUrl(cached.url) !== portal ||
+      privateLoginUrl(navigation.url) !== portal) return false;
+  try {
+    const {ApprovedPortal, PortalCertificateSHA256} =
+      await chrome.storage.managed.get(['ApprovedPortal','PortalCertificateSHA256']);
+    return ApprovedPortal === portal && proof.pin === PortalCertificateSHA256 &&
+      portalTLS.get(tabId) === proof && tabDocuments.get(tabId) === navigation &&
+      tabDomMetadata.get(tabId) === cached;
+  } catch { return false; }
+}
+
 async function performTabScan(tabId, url, formMetadata = null, socialMeta = null) {
   if (!url || url.startsWith('chrome://') || url.startsWith('chrome-extension://') || url.startsWith('about:') || url.startsWith('edge://')) {
     return null;
@@ -135,12 +209,29 @@ async function performTabScan(tabId, url, formMetadata = null, socialMeta = null
   const tabEvents = globalEventStore.getTabEvents(tabId);
   if (formMetadata && cached?.url === url) {
     const observedDestinations = tabEvents.filter(event =>
-      ['CREDENTIAL_SUBMISSION_PATTERN','CROSS_ORIGIN_REQUEST_OBSERVED'].includes(event.type) && event.documentId === cached.documentId
+      isCurrentObservation(event, cached)
     ).map(event => event.destinationUrl);
     formMetadata = { ...formMetadata, observedDestinations };
   }
 
   const analysis = analyzePageSecurity(url, formMetadata, redirectData, settings, socialMeta, downloadContext);
+  if (privateLoginUrl(url)) {
+    const ip = analysis.signals.find(sig => sig.id === 'SIGNAL_IP_HOST');
+    if (ip) {
+      const previous = ip.description;
+      ip.description = 'Private network address. Wi-Fi portals can use IP addresses, but this does not verify the network owner. Stop if Chrome reports Not secure.';
+      analysis.reasons = analysis.reasons.map(reason => reason === previous ? ip.description : reason);
+    }
+  }
+  const requestSignal = analysis.signals.find(s=>s.id==='SIGNAL_POTENTIAL_JS_CREDENTIAL_SUBMISSION');
+  const attempt = cached?.attempt;
+  if (requestSignal && attempt && cached.url === url && tabEvents.some(event =>
+      isCurrentObservation(event, cached) &&
+      event.timestamp>=attempt.at && event.timestamp<=attempt.at+3000 &&
+      event.destinationUrl!==attempt.origin && requestSignal.evidence.destinations.includes(event.destinationUrl))) {
+    requestSignal.title='External request shortly after a sensitive form submission attempt';
+    requestSignal.description='Within 3 seconds, a request went to a different origin from the form target. It may be unrelated. Request contents were not inspected.';
+  }
   const brandEvent = formMetadata && createPageBrandingEvent({
     tabId, url, title: formMetadata.pageTitle, formMetadata,
     headings: socialMeta?.visibleHeadingsSample, loginProviders: settings.loginProviders
@@ -149,10 +240,15 @@ async function performTabScan(tabId, url, formMetadata = null, socialMeta = null
     cached.brandEvent = brandEvent;
     globalEventStore.recordEvent(brandEvent);
   }
+  // Keep the event in the activity history, but do not impose a second
+  // count-only penalty when the current HTTPS route was already assessed.
+  const countRedirects = analysis.signals.some(
+    signal => signal.id === 'SIGNAL_LONG_REDIRECT_CHAIN'
+  );
   const correlated = correlateSecurityEvents({
     tabId, url, domain: analysis.domain,
     events: [
-      ...tabEvents.filter(event => ![
+      ...tabEvents.filter(event => (countRedirects || event.type !== 'REDIRECT_HOP_OBSERVED') && ![
         'CREDENTIAL_SUBMISSION_PATTERN', 'BRAND_IDENTITY_DETECTED', 'DOMAIN_MISMATCH_DETECTED', 'FREE_HOSTING_DETECTED'
       ].includes(event.type)),
       ...(brandEvent ? [brandEvent] : []),
@@ -198,6 +294,23 @@ async function performTabScan(tabId, url, formMetadata = null, socialMeta = null
     }
   }
 
+  const portal = portalCandidate(analysis);
+  const managed = Boolean(portal && !correlationRaisedScore && !brandEvent &&
+    settings.enableDomAnalysis && !formMetadata?.observedDestinations?.length &&
+    await managedPortal(tabId, portal, navigation, cached));
+  if (managed) {
+    analysis.managedPortal = true;
+    analysis.reasons.unshift('Administrator-approved portal and matching TLS certificate. The form is still monitored.');
+  }
+  const pass = portalReturns.get(tabId);
+  const authorizedReturn = portal && pass && pass.until > Date.now() &&
+    pass.url === portal && pass.doc && pass.doc === navigation?.documentId &&
+    cached?.documentId === pass.doc && !correlationRaisedScore;
+  if (pass && (pass.until <= Date.now() || (pass.doc && formMetadata && !authorizedReturn))) {
+    portalReturns.delete(tabId);
+  }
+  if (portal && !correlationRaisedScore) analysis.privateLoginCandidate = true;
+
   analysis.timeline = finalizeSecurityTimeline(analysis,
     correlationRaisedScore ? correlated.reasons[0] ?? 'Related security evidence increased the assessment.' : undefined,
     timelineTabChange);
@@ -232,7 +345,7 @@ async function performTabScan(tabId, url, formMetadata = null, socialMeta = null
     }
 
     // Tabnabbing alone triggers an advisory. The score still controls blocking.
-    if (analysis.score >= settings.blockThreshold) {
+    if (analysis.score >= settings.blockThreshold && !authorizedReturn && !managed) {
       if (tabDocuments.get(tabId) === navigation) {
         try { await chrome.tabs.update(tabId, { url: warningUrl }); } catch { /* Tab closed */ }
       }
@@ -282,12 +395,15 @@ if (chrome.webRequest && chrome.webRequest.onBeforeRequest) {
 
       const context = tabDomMetadata.get(details.tabId);
       if (!context || context.documentId !== details.documentId ||
-          !context.formMetadata.suspiciousForms?.some(form => form.hasPasswordField)) return;
+          !hasSensitiveForm(context.formMetadata)) return;
 
       const page = parseHttpUrl(context.url);
       const destination = parseHttpUrl(details.url);
       if (!page || !destination || details.initiator !== page.origin) return;
 
+      const settings = await getSettings();
+      if (!settings.protectionEnabled || !settings.enableDomAnalysis ||
+          tabDomMetadata.get(details.tabId)?.scope !== context.scope) return;
       const event = createNetworkSecurityEvent({
         tabId: details.tabId,
         frameId: details.frameId,
@@ -297,14 +413,16 @@ if (chrome.webRequest && chrome.webRequest.onBeforeRequest) {
         method: details.method,
         type: details.type,
         timeStamp: details.timeStamp
-      }, true, (await getSettings()).loginProviders);
+      }, true, settings.loginProviders);
 
       if (event.type !== 'CROSS_ORIGIN_REQUEST_OBSERVED' && !event.sensitiveSubmissionPattern) return;
       const alreadyObserved = globalEventStore.getTabEvents(details.tabId).some(previous =>
-        previous.documentId === event.documentId && previous.type === event.type &&
-        previous.destinationUrl === event.destinationUrl && previous.method === event.method
+        isCurrentObservation(previous, context) && previous.type === event.type &&
+        previous.destinationUrl === event.destinationUrl && previous.method === event.method &&
+        (!context.attempt || previous.timestamp >= context.attempt.at || event.timestamp > context.attempt.at+3000)
       );
       if (alreadyObserved) return;
+      observationScopes.set(event, context.scope);
       globalEventStore.recordEvent(event);
       performTabScan(details.tabId, context.url).catch(() => {});
 
@@ -320,6 +438,7 @@ chrome.webNavigation.onBeforeNavigate.addListener((details) => {
   if (details.frameId !== 0) return; // Top-level frame only
 
   const tabId = details.tabId;
+  portalTLS.delete(tabId);
   tabDomMetadata.delete(tabId);
   const existingHistory = tabRedirectHistory.get(tabId);
 
@@ -339,6 +458,12 @@ chrome.webNavigation.onCommitted.addListener((details) => {
   void chrome.storage.session.remove(focusKey(details.tabId)).catch(()=>{});
   const tabId = details.tabId;
   const navigation = { url: details.url, documentId: details.documentId };
+  const pending = portalReturns.get(tabId);
+  if (pending) {
+    if (!pending.doc && details.documentId && pending.until > Date.now() &&
+        privateLoginUrl(details.url) === pending.url) pending.doc = details.documentId;
+    else portalReturns.delete(tabId);
+  }
   tabDocuments.set(tabId, navigation);
   const trackedActive = activeTabsByWindow.get(tabWindows.get(tabId));
   const activity = trackedActive == null
@@ -463,6 +588,8 @@ chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+  portalTLS.delete(tabId);
+  portalReturns.delete(tabId);
   const windowId = tabWindows.get(tabId);
   if (activeTabsByWindow.get(windowId) === tabId) activeTabsByWindow.delete(windowId);
   tabWindows.delete(tabId);
@@ -482,6 +609,21 @@ chrome.tabs.onRemoved.addListener((tabId) => {
  * Message Dispatcher for Content Scripts and Extension Popups
  */
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.type === 'RETURN_TO_PRIVATE_LOGIN') {
+    const id = sender.tab?.id;
+    const fromWarning = sender.frameId === 0 && sender.url?.split('?')[0] ===
+      chrome.runtime.getURL('warning/warning.html');
+    if (!fromWarning || !Number.isInteger(id)) { sendResponse(false); return false; }
+    getSessionData('warning_' + id).then(record => {
+      const url = record?.privateLoginCandidate && portalCandidate(record);
+      if (!url || record.url !== message.url || Date.now() - record.timestamp > 120000) {
+        sendResponse(false); return;
+      }
+      portalReturns.set(id, { url, until: Date.now() + 120000 });
+      sendResponse(true);
+    }).catch(() => sendResponse(false));
+    return true;
+  }
   if (message.type === 'PHISHGUARD_TAB_HIDDEN') {
     const tabId = sender.tab?.id;
     const page = parseHttpUrl(sender.url);
@@ -489,6 +631,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (sender.tab.windowId != null) tabWindows.set(tabId, sender.tab.windowId);
     void tabnabbing.leave(tabId, page.origin).then(() => sendResponse({ saved: true }), () => sendResponse({ saved: false }));
     return true;
+  }
+  if (message.type === 'LOGIN_ATTEMPT') {
+    const current=tabDomMetadata.get(sender.tab?.id);
+    const origin=parseHttpUrl(message.origin)?.origin;
+    const age=Date.now()-message.at;
+    if(sender.frameId===0 && sender.documentId && current?.documentId===sender.documentId &&
+       current.url===sender.url && hasSensitiveForm(current.formMetadata) && origin && origin===message.origin &&
+       Number.isFinite(message.at) && age>=0 && age<=3000){
+      current.attempt={origin,at:message.at};
+      // The request may have arrived before the content-script message.
+      performTabScan(sender.tab.id,current.url).catch(()=>{});
+    }
+    return false;
   }
   if (message.type === 'LOGIN_CONTEXT' && sender.tab?.id != null) {
     getSettings().then(async settings=>{
@@ -553,7 +708,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     hiddenFieldCount: form.hiddenInputsCount,
     hasHttpDestination: form.hasHttpDestination
   }));
-      tabDomMetadata.set(tabId, { url, documentId: sender.documentId, formMetadata, socialMeta, formEvents });
+      const previousMetadata=tabDomMetadata.get(tabId);
+      const signature = JSON.stringify((formMetadata.suspiciousForms ?? []).filter(
+        form => hasSensitiveForm({suspiciousForms:[form]})
+      ).map(f => [f.action, f.method, f.hasPasswordField, f.hasCreditCardField, f.has2FAField,
+                  f.hasSubmittableSensitiveField, f.inputCount]));
+      const unchanged = previousMetadata?.url === url && previousMetadata.documentId === sender.documentId &&
+        previousMetadata.signature === signature;
+      const scope = unchanged ? previousMetadata.scope : {};
+      const attempt = unchanged ? previousMetadata.attempt : undefined;
+      tabDomMetadata.set(tabId, { url, documentId: sender.documentId, formMetadata, socialMeta,
+        formEvents, attempt, scope, signature });
 
       Promise.resolve(observation).then(() => performTabScan(tabId, url, formMetadata, socialMeta)).then(result => {
         sendResponse({ success: true, result });

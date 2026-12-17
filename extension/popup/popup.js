@@ -58,11 +58,26 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Load Active Tab
   try {
     const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (tabs && tabs.length > 0) {
-      currentTab = tabs[0];
-      await loadTabSecurity(currentTab);
-      const last=await chrome.runtime.sendMessage({type:'LAST_LOGIN_FOCUS',tabId:currentTab.id});
-      if(last?.page===currentTab.url){const el=document.getElementById('loginOwner');el.hidden=false;el.textContent='Last observed login on this page: '+(last.frame||'unknown owner')+' ('+last.status+')';}
+    currentTab = tabs?.[0];
+    if (!currentTab?.url) {
+      renderFallback('Tab address unavailable. Reopen after the page loads.');
+      return;
+    }
+    await loadTabSecurity(currentTab);
+    if (!Number.isInteger(currentTab.id) || !/^https?:/i.test(currentTab.url)) return;
+    // The optional focus record may disappear during navigation.
+    let last;
+    try {
+      last = await chrome.runtime.sendMessage({type: 'LAST_LOGIN_FOCUS', tabId: currentTab.id});
+    } catch {
+      return;
+    }
+    if (!last || last.page !== currentTab.url) return;
+    const owner = document.getElementById('loginOwner');
+    if (owner) {
+      owner.textContent = 'Last observed login on this page: ' + (last.frame || 'unknown owner') +
+        ' (' + (last.status || 'unverified') + ')';
+      owner.hidden = false;
     }
   } catch (err) {
     console.error('Error fetching tab:', err);

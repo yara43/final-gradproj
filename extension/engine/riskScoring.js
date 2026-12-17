@@ -109,7 +109,7 @@ function analyzePageSecurity(rawUrl, formMetadata, redirectData, customSettings,
   const formSignals = settings.enableDomAnalysis && formMetadata ? evaluateFormSecurity(rawUrl, formMetadata, settings.loginProviders) : [];
   const socialSignals = settings.enableSocialEngineering && socialMeta ? evaluateSocialEngineering(socialMeta) : [];
   const downloadSignals = settings.enableDownloadContext && downloadContext ? evaluateDownloadContext(downloadContext) : [];
-  const redirectSignals = settings.enableRedirectAnalysis && redirectData ? analyzeRedirectChain(redirectData) : [];
+  const redirectSignals = settings.enableRedirectAnalysis && redirectData ? analyzeRedirectChain(redirectData, rawUrl, settings.loginProviders, Boolean(settings.enableDomAnalysis && formMetadata?.hasPasswordInput)) : [];
   const allSignals = [
     ...reputation.signals,
     ...urlSignals,

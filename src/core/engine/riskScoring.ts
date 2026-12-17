@@ -159,7 +159,7 @@ export function analyzePageSecurity(
 
   // 7. Redirect Chain Analysis
   const redirectSignals = (settings.enableRedirectAnalysis && redirectData)
-    ? analyzeRedirectChain(redirectData)
+    ? analyzeRedirectChain(redirectData, rawUrl, settings.loginProviders, Boolean(settings.enableDomAnalysis && formMetadata?.hasPasswordInput))
     : [];
 
   // Combine all active signals

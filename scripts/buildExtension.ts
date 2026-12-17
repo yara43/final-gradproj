@@ -82,6 +82,13 @@ async function buildExtension() {
     fs.writeFileSync(f.out, content);
   }
 
+  // Keep the installed MV3 worker self-contained after rebuilding the engine.
+  await esbuild.build({
+    entryPoints: ['extension/background/serviceWorker.js'],
+    outfile: 'extension/background/worker.bundle.js',
+    bundle: true, format: 'iife', platform: 'browser', target: 'chrome110'
+  });
+
   // Validate manifest.json exists and is valid JSON
   const manifestPath = path.resolve('extension/manifest.json');
   if (!fs.existsSync(manifestPath)) {

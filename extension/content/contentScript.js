@@ -56,7 +56,44 @@
   /**
    * Safely inspects the DOM for forms, inputs, and structural social engineering text cues
    */
-  function inspectPageDOM() {
+  let retired = false;
+  let navigationTimer;
+  function invalidated(error) {
+    if (!/Extension context invalidated/i.test(error?.message ?? '')) return false;
+    retireContext();
+    return true;
+  }
+  function retireContext() {
+    if (retired) return;
+    retired = true;
+    currentAnalysis = null;
+    observer.disconnect();
+    clearInterval(navigationTimer);
+    clearTimeout(mutationTimeout);
+    window.removeEventListener?.('popstate', checkNavigation);
+    window.removeEventListener?.('hashchange', checkNavigation);
+    document.removeEventListener?.('visibilitychange', reportVisibility);
+    document.removeEventListener?.('submit', checkSubmission, true);
+    window.__PHISHGUARD_INITIALIZED__ = false;
+  }
+  function isActive() {
+    if (retired) return false;
+    try { if (globalThis.chrome?.runtime?.id) return true; } catch {}
+    retireContext();
+    return false;
+  }
+
+  function resolveWarningUrl(path) {
+    try { return chrome.runtime.getURL(path); }
+    catch (error) {
+      if (/Extension context invalidated/i.test(error?.message ?? '')) retireContext();
+      else throw error;
+      return null;
+    }
+  }
+
+  async function inspectPageDOM() {
+    if (!isActive()) return;
     lastScanTime = Date.now();
     try {
       const formMetadata = PhishGuardFormMetadata.extractDomMetadataFromDocument(
@@ -117,40 +154,40 @@
       const reportedUrl = window.location.href;
 
       // Dispatch to background service worker
-      chrome.runtime.sendMessage({
+      const response = await chrome.runtime.sendMessage({
         type: 'PHISHGUARD_DOM_METADATA',
         url: reportedUrl,
         formMetadata,
         socialMeta
-         }, (response) => {
-        if (chrome.runtime.lastError || !response?.result) {
-          if (lastReportedHash === stateHash) {
-            lastReportedHash = '';
-          }
-          return;
-        }
-
-        if (lastReportedHash === stateHash && window.location.href === reportedUrl) {
-          currentAnalysis = response.result;
-          if (!currentAnalysis.tabnabbingReason) {
-            document.querySelector('#phishguard-warning-banner[data-tabnabbing]')?.remove();
-          }
-          if (currentAnalysis.score < 40) {
-            if (!currentAnalysis.tabnabbingReason) document.getElementById('phishguard-warning-banner')?.remove();
-            document.getElementById('phishguard-risk-modal')?.remove();
-          }
-          showTabnabbingWarning(currentAnalysis);
-        }
       });
+      if (!isActive()) return;
+      if (!response?.result) {
+        if (lastReportedHash === stateHash) {
+          lastReportedHash = '';
+        }
+        return;
+      }
 
+      if (lastReportedHash === stateHash && window.location.href === reportedUrl) {
+        currentAnalysis = response.result;
+        if (!currentAnalysis.tabnabbingReason) {
+          document.querySelector('#phishguard-warning-banner[data-tabnabbing]')?.remove();
+        }
+        if (currentAnalysis.score < 40) {
+          if (!currentAnalysis.tabnabbingReason) document.getElementById('phishguard-warning-banner')?.remove();
+          document.getElementById('phishguard-risk-modal')?.remove();
+        }
+        showTabnabbingWarning(currentAnalysis);
+      }
     } catch (e) {
+      if (invalidated(e)) return;
       lastReportedHash = '';
       // Fail safely without disrupting host page
     }
   }
   // Pre-flight form submit security interception
-  document.addEventListener('submit', (e) => {
-    if (!currentAnalysis) return;
+  function checkSubmission(e) {
+    if (!isActive() || !currentAnalysis) return;
     // Credential forms are handled by the per-attempt gate, including external form controls.
     if (Array.from(e.target?.elements || []).some(x=>x.matches('input[type=password],input[autocomplete=one-time-code],input[name*="otp" i]'))) return;
     if (isWarningDismissedForSession) return;
@@ -177,10 +214,12 @@
         }
       }
     }
-  }, true);
+  }
+  document.addEventListener('submit', checkSubmission, true);
 
   // Throttled MutationObserver with Max-Wait Guarantee for dynamic single-page applications
   const observer = new MutationObserver(() => {
+    if (!isActive()) return;
     const now = Date.now();
     if (now - lastScanTime > MAX_WAIT_MS) {
       if (mutationTimeout) clearTimeout(mutationTimeout);
@@ -200,13 +239,20 @@
     characterData: true,
     attributes: true,
     attributeFilter: ['action', 'method', 'formaction', 'formmethod', 'type', 'name',
-            'id', 'autocomplete', 'form', 'href', 'aria-labelledby', 'aria-hidden', 'hidden', 'role']
+            'id', 'autocomplete', 'disabled', 'form', 'href', 'aria-labelledby', 'aria-hidden', 'hidden', 'role']
   };
-  observer.observe(document.documentElement, observerOptions);
+  if (!isActive()) return;
+  try {
+    observer.observe(document.documentElement || document, observerOptions);
+  } catch (error) {
+    if (!invalidated(error)) throw error;
+    return;
+  }
 
   let lastPageUrl = window.location.href;
 
   function checkNavigation() {
+    if (!isActive()) return;
     if (window.location.href === lastPageUrl) return;
 
     lastPageUrl = window.location.href;
@@ -227,25 +273,40 @@
 
   window.addEventListener('popstate', checkNavigation);
   window.addEventListener('hashchange', checkNavigation);
-  document.addEventListener('visibilitychange', () => {
+  async function reportVisibility() {
+    if (!isActive()) return;
     if (document.hidden) {
-      chrome.runtime.sendMessage({ type: 'PHISHGUARD_TAB_HIDDEN' }).catch(() => {});
+      try {
+        await chrome.runtime.sendMessage({ type: 'PHISHGUARD_TAB_HIDDEN' });
+      } catch (error) {
+        // A reload may invalidate the sender before sendMessage returns a promise.
+        if (/Extension context invalidated/i.test(error?.message ?? '')) retireContext();
+        else console.warn('Could not report tab visibility', error);
+      }
     } else {
       inspectPageDOM();
     }
-  });
-  setInterval(checkNavigation, 1000);
+  }
+  document.addEventListener('visibilitychange', reportVisibility);
+  navigationTimer = setInterval(checkNavigation, 1000);
+  if (!isActive()) return;
 
   inspectPageDOM();
   // Message listener for in-page security alerts from background
-  chrome.runtime.onMessage.addListener((message) => {
+  try {
+    chrome.runtime.onMessage.addListener(handleAlert);
+  } catch (error) {
+    if (!invalidated(error)) throw error;
+  }
+  function handleAlert(message) {
+    if (!isActive()) return;
     if (message.type === 'PHISHGUARD_SHOW_BANNER' && message.analysis?.url === window.location.href) {
       currentAnalysis = message.analysis;
       if (message.analysis.tabnabbingReason && document.hidden) return;
       applyWarningExperience(message.analysis);
       showTabnabbingWarning(message.analysis);
     }
-  });
+  }
 
   /**
    * Show the advisory when the user can see it, using the existing banner.
@@ -265,6 +326,10 @@
     if (isWarningDismissedForSession) return;
     if (!analysis || analysis.score < 40) return;
 
+    if (analysis.managedPortal === true) {
+      renderSuspiciousTopBanner(analysis);
+      return;
+    }
     if (analysis.score >= 60 || analysis.verdict === 'DANGEROUS' || analysis.verdict === 'HIGH_RISK') {
       renderHighRiskOverlayModal(analysis);
     } else if (analysis.score >= 40 || analysis.verdict === 'SUSPICIOUS') {
@@ -277,11 +342,12 @@
    */
   function renderSuspiciousTopBanner(analysis) {
     const existing = document.getElementById('phishguard-warning-banner');
-    if (existing && (!analysis.tabnabbingReason || existing.dataset.tabnabbing)) return;
+    if (existing && existing.dataset.managed === String(!!analysis.managedPortal) && (!analysis.tabnabbingReason || existing.dataset.tabnabbing)) return;
     existing?.remove();
 
     const banner = document.createElement('div');
     banner.id = 'phishguard-warning-banner';
+    banner.dataset.managed = String(!!analysis.managedPortal);
     banner.setAttribute('role', 'alert');
     if (analysis.tabnabbingReason) banner.dataset.tabnabbing = 'true';
     banner.style.cssText = `
@@ -315,7 +381,7 @@
       ? (analysis.tabnabbingConfirmedRisk ? 'PhishGuard Tabnabbing warning: ' : 'PhishGuard tab changed: ')
       : 'PhishGuard Caution: ';
     
-    const bodyText = document.createTextNode(analysis.tabnabbingReason
+    const bodyText = document.createTextNode(analysis.managedPortal ? "Network login matches the administrator policy. Stop if Chrome reports Not secure." : analysis.tabnabbingReason
       ? `${analysis.tabnabbingReason} Verify the site before entering your password or one-time code.`
       : `This site has unverified or suspicious characteristics (Risk Score: ${analysis.score}/100). Exercise caution before entering passwords.`);
 
@@ -340,10 +406,11 @@
       font-size: 12px;
     `;
     detailsBtn.onclick = () => {
-      const warningUrl = chrome.runtime.getURL(
+      if (!isActive()) return;
+      const warningUrl = resolveWarningUrl(
         `warning/warning.html?url=${encodeURIComponent(analysis.url)}&score=${analysis.score}&verdict=${analysis.verdict}&domain=${encodeURIComponent(analysis.domain)}`
       );
-      window.location.href = warningUrl;
+      if (warningUrl) window.location.href = warningUrl;
     };
 
     const dismissBtn = document.createElement('button');
@@ -357,7 +424,7 @@
       font-size: 14px;
     `;
     dismissBtn.onclick = () => {
-      isWarningDismissedForSession = true;
+      if (!analysis.managedPortal) isWarningDismissedForSession = true;
       banner.remove();
     };
 
@@ -501,10 +568,11 @@
       font-size: 13px;
     `;
     detailsBtn.onclick = () => {
-      const warningUrl = chrome.runtime.getURL(
+      if (!isActive()) return;
+      const warningUrl = resolveWarningUrl(
         `warning/warning.html?url=${encodeURIComponent(analysis.url)}&score=${analysis.score}&verdict=${analysis.verdict}&domain=${encodeURIComponent(analysis.domain)}`
       );
-      window.location.href = warningUrl;
+      if (warningUrl) window.location.href = warningUrl;
     };
 
     const continueBtn = document.createElement('button');

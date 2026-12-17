@@ -50,12 +50,12 @@ export function createNetworkSecurityEvent(
   const isCrossOrigin=!!destOrigin && pageOrigin!==destOrigin;
   const isTrustedFederated=approvedProviders(pageOrigin,loginProviders).includes(destOrigin ?? '');
 
-  const isPost = obs.method.toUpperCase() === 'POST';
+  const isWrite = ['POST', 'PUT', 'PATCH'].includes(obs.method.toUpperCase());
 
   // Correlation: An asynchronous cross-origin POST on a page with active credential inputs to an UNTRUSTED destination
   // Request contents are not inspected. Co-occurrence is not credential exfiltration.
   const sensitiveSubmissionPattern = false;
-  const coincidentRequest = isCrossOrigin && isPost && hasActiveCredentialForm && !isTrustedFederated;
+  const coincidentRequest = isCrossOrigin && isWrite && hasActiveCredentialForm && !isTrustedFederated;
 
   let severity: ThreatSeverity = 'SAFE';
   let eventType: NetworkSecurityEvent['type'] = 'NETWORK_REQUEST_OBSERVED';
@@ -70,9 +70,9 @@ export function createNetworkSecurityEvent(
   } else if (coincidentRequest) {
     severity = 'LOW';
     eventType = 'CROSS_ORIGIN_REQUEST_OBSERVED';
-    title = 'External request observed during login';
-    description = `Request to ${destHostname}; its contents were not inspected and it may be unrelated to login.`;
-  } else if (isCrossOrigin && isPost) {
+    title = 'External request observed on a sensitive page';
+    description = `Request to ${destHostname}; its contents were not inspected and it may be unrelated to the form.`;
+  } else if (isCrossOrigin && isWrite) {
     severity = 'MEDIUM';
     eventType = 'CROSS_ORIGIN_REQUEST_OBSERVED';
     title = 'Cross-Origin Form or Data Submission';

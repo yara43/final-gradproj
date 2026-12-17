@@ -1,0 +1,7 @@
+{
+  "type": "object",
+  "properties": {
+    "ApprovedPortal": {"type": "string", "description": "Exact private HTTPS login URL including port and path"},
+    "PortalCertificateSHA256": {"type": "string", "description": "Leaf SHA-256 fingerprint, 64 lowercase hex digits without separators"}
+  }
+}

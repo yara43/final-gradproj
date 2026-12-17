@@ -20,6 +20,9 @@ function extractDomMetadataFromDocument(
 
   const ccInputs = Array.from(query([
     'input[autocomplete^="cc-" i]',
+    'input[autocomplete~="cc-number" i]',
+    'input[autocomplete~="cc-csc" i]',
+    'input[autocomplete~="cc-exp" i]',
     'input[name*="cardnumber" i]',
     'input[name*="card_number" i]',
     'input[name*="card-number" i]',
@@ -52,13 +55,16 @@ function extractDomMetadataFromDocument(
 
   const twoFaInputs = Array.from(query([
     'autocomplete~="one-time-code"',
-    'name*="otp"',
+    'name$="otp"', 'name^="otpInput"', 'name^="otpField"', 'name^="otpToken"', 'name^="otp0"', 'name^="otp1"', 'name^="otp2"', 'name^="otp3"', 'name^="otp4"', 'name^="otp5"', 'name^="otp6"', 'name^="otp7"', 'name^="otp8"', 'name^="otp9"', 'name^="otp_"', 'name^="otp-"', 'name^="otpcode"', 'name$="_otp"', 'name$="-otp"', 'name$="otpCode"', 'name*="_otp_"', 'name*="-otp-"',
     'name*="2fa"',
-    'id*="otp"',
+    'id$="otp"', 'id^="otpInput"', 'id^="otpField"', 'id^="otpToken"', 'id^="otp0"', 'id^="otp1"', 'id^="otp2"', 'id^="otp3"', 'id^="otp4"', 'id^="otp5"', 'id^="otp6"', 'id^="otp7"', 'id^="otp8"', 'id^="otp9"', 'id^="otp_"', 'id^="otp-"', 'id^="otpcode"', 'id$="_otp"', 'id$="-otp"', 'id$="otpCode"', 'id*="_otp_"', 'id*="-otp-"',
     'id*="2fa"',
     'name*="one_time_code"',
     'name*="verification_code"',
-    'name*="seed"',
+    'name*="recovery_code"',
+    'name*="recovery-code"',
+    'name*="backup_code"',
+    'name="seed"', 'name^="seed_"', 'name^="seed-"', 'name$="_seed"', 'name*="seedPhrase"',
     'name*="mnemonic"'
   ].map((attribute) =>
     `input:not([type="hidden" i])[${attribute} i]`
@@ -85,11 +91,17 @@ function extractDomMetadataFromDocument(
         control.tagName === "INPUT"
     );
 
-    const hasSubmittablePasswordField = inputs.some(input =>
-      input.type === "password" && !!input.name && !input.matches(":disabled"));
     const hasPasswordField = inputs.some(
       (input) => input.type === "password"
     );
+    const hasSubmittablePasswordField = inputs.some(input =>
+      input.type === "password" && !!input.name && !input.matches(":disabled"));
+    const hasSubmittableSensitiveField = inputs.some(input =>
+      !!input.name && !input.matches(":disabled") &&
+      (input.type === "password" || ccInputs.includes(input) ||
+       ssnInputs.includes(input) || twoFaInputs.includes(input)));
+    const hasSensitiveField = hasPasswordField || inputs.some(input =>
+      ccInputs.includes(input) || ssnInputs.includes(input) || twoFaInputs.includes(input));
 
     const hiddenInputsCount = inputs.filter(
       (input) => input.type === "hidden"
@@ -143,7 +155,7 @@ function extractDomMetadataFromDocument(
 
         isInsecureHttp: destination?.protocol === "http:",
 
-        hasPasswordField, hasSubmittablePasswordField,
+        hasPasswordField, hasSensitiveField, hasSubmittablePasswordField, hasSubmittableSensitiveField,
 
         hasCreditCardField: inputs.some(
           input => ccInputs.includes(input)

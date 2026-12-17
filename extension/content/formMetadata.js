@@ -135,6 +135,9 @@ var PhishGuardFormMetadata = (() => {
     const hasEmailOrUserInput = emailOrUserInputs.length > 0;
    const ccInputs = Array.from(query([
   'input[autocomplete^="cc-" i]',
+    'input[autocomplete~="cc-number" i]',
+    'input[autocomplete~="cc-csc" i]',
+    'input[autocomplete~="cc-exp" i]',
   'input[name*="cardnumber" i]',
   'input[name*="card_number" i]',
   'input[name*="card-number" i]',
@@ -163,13 +166,16 @@ var PhishGuardFormMetadata = (() => {
     const hasSsnInput = ssnInputs.length > 0;
     const twoFaInputs = Array.from(query([
       'autocomplete~="one-time-code"',
-      'name*="otp"',
+      'name$="otp"', 'name^="otpInput"', 'name^="otpField"', 'name^="otpToken"', 'name^="otp0"', 'name^="otp1"', 'name^="otp2"', 'name^="otp3"', 'name^="otp4"', 'name^="otp5"', 'name^="otp6"', 'name^="otp7"', 'name^="otp8"', 'name^="otp9"', 'name^="otp_"', 'name^="otp-"', 'name^="otpcode"', 'name$="_otp"', 'name$="-otp"', 'name$="otpCode"', 'name*="_otp_"', 'name*="-otp-"',
       'name*="2fa"',
-      'id*="otp"',
+      'id$="otp"', 'id^="otpInput"', 'id^="otpField"', 'id^="otpToken"', 'id^="otp0"', 'id^="otp1"', 'id^="otp2"', 'id^="otp3"', 'id^="otp4"', 'id^="otp5"', 'id^="otp6"', 'id^="otp7"', 'id^="otp8"', 'id^="otp9"', 'id^="otp_"', 'id^="otp-"', 'id^="otpcode"', 'id$="_otp"', 'id$="-otp"', 'id$="otpCode"', 'id*="_otp_"', 'id*="-otp-"',
       'id*="2fa"',
       'name*="one_time_code"',
       'name*="verification_code"',
-      'name*="seed"',
+    'name*="recovery_code"',
+    'name*="recovery-code"',
+    'name*="backup_code"',
+      'name="seed"', 'name^="seed_"', 'name^="seed-"', 'name$="_seed"', 'name*="seedPhrase"',
       'name*="mnemonic"'
     ].map((attribute) => `input:not([type="hidden" i])[${attribute} i]`).join(", ")));
     const creditCardFields = new Set(ccInputs);
@@ -186,6 +192,12 @@ var PhishGuardFormMetadata = (() => {
       const hasPasswordField = inputs.some((input) => input.type === "password");
       const hasCreditCardField = inputs.some(input => creditCardFields.has(input));
       const has2FAField = inputs.some(input => verificationFields.has(input));
+      const hasSensitiveField = hasPasswordField || hasCreditCardField || has2FAField ||
+        inputs.some(input => ssnInputs.includes(input));
+      const hasSubmittableSensitiveField = inputs.some(input =>
+        !!input.name && !input.matches(':disabled') &&
+        (input.type === 'password' || creditCardFields.has(input) ||
+         verificationFields.has(input) || ssnInputs.includes(input)));
       const identityLabels = hasPasswordField ? Array.from(form.querySelectorAll('legend,h1,h2,h3,button,label'))
         .filter(el => !el.closest('[contenteditable]')).slice(0,12)
         .map(el => Array.from(el.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join(' ').trim().slice(0,100)).filter(Boolean) : [];
@@ -211,7 +223,8 @@ var PhishGuardFormMetadata = (() => {
           method,
           isCrossOrigin: !!page && !!destination && page.origin !== destination.origin,
           isInsecureHttp: destination?.protocol === "http:",
-          hasPasswordField, hasSubmittablePasswordField, hasCreditCardField, has2FAField, identityLabels,
+          hasPasswordField, hasSensitiveField, hasSubmittablePasswordField, hasSubmittableSensitiveField,
+          hasCreditCardField, has2FAField, identityLabels,
           inputCount: controls.filter((control) => control.matches("input, select, textarea")).length,
           hiddenInputsCount,
           hasHttpDestination: !!destination
