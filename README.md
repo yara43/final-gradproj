@@ -145,7 +145,20 @@ This compiles the core engine and generates extension icon assets in `/extension
 5. PhishGuard is now installed and active in your browser.
 
 ---
+### Standard Chrome build and experimental TLS metadata
 
+The standard extension build starts without requesting Chrome's
+experimental `webRequest.securityInfo` option. When verified TLS
+evidence is unavailable for a managed portal, the extension applies
+its normal warning policy.
+
+To run the startup regression check for both the source and packaged
+background workers, run the following command from the repository root:
+
+```bash
+node scripts/test-dashboard-redirects.mjs
+
+```
 ## Development
 
 Run the development server and test harness:
