@@ -134,7 +134,34 @@
       if (hasFakeTechSupportLanguage) detectedPhrases.push('Fake tech support / alert phrase');
       if (hasPrizeOrRewardClaim) detectedPhrases.push('Prize / reward lure');
 
+      const primary = structuralElements.find(el => el.tagName === 'H1' &&
+        !el.closest('[hidden], [aria-hidden="true"], footer, nav') && el.getClientRects().length);
+      // Collect explicit software credits only, never input values or whole forms.
+      const providerCredits = [];
+      if (formMetadata.hasPasswordInput && document.createTreeWalker) {
+        const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+        for (let i = 0; i < 2500 && providerCredits.length < 3; i++) {
+          const node = walker.nextNode();
+          if (!node) break;
+          if (!/^\s*(?:powere?d\b|developed\b|تطوير|مدعوم)/i.test(node.data)) continue;
+          // A credit can span multiple inline elements. Stop at the nearest
+          // block and never collect the surrounding form or editable text.
+          let el = node.parentElement;
+          if (!el || el.closest('script,style,textarea,select,[contenteditable],[hidden],[aria-hidden="true"]') ||
+              !el.getClientRects().length || getComputedStyle(el).visibility !== 'visible') continue;
+          for (let depth = 0; el && depth < 4 && el !== document.body; depth++, el = el.parentElement) {
+            if (el.matches('form,main') || el.querySelector('input,textarea,select,[contenteditable]')) break;
+            const credit = el.innerText?.trim().replace(/\s+/g, ' ');
+            if (!credit || credit.length > 180 || /[@:/?]/.test(credit)) break;
+            if (/^(?:powere?d by|developed by|تطوير بواسطة|مدعوم من)\s/i.test(credit) &&
+                !providerCredits.includes(credit)) providerCredits.push(credit);
+            if (el.matches('footer,[role="contentinfo"]')) break;
+          }
+        }
+      }
       const socialMeta = {
+        providerCredits,
+        primaryHeading: primary?.innerText?.trim().slice(0, 120),
         hasUrgencyLanguage,
         hasAccountSuspensionNotice,
         hasCredentialVerificationPrompt,

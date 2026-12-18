@@ -555,3 +555,10 @@ body {
 .hidden {
   display: none !important;
 }
+
+#providerNote { margin-bottom: 8px; font-size: 12px; line-height: 1.45; color: #b9dfff; border-left: 3px solid #60a5fa; }
+#providerNote[hidden] { display: none; }
+
+#previousLogin { margin: 8px 0; padding: 9px 12px; background: #202939; border-left: 3px solid #fbbf24; border-radius: 5px; font-size: 12px; color: #cbd5e1; line-height: 1.5; }
+#previousLogin strong { color: #fcd34d; }
+#previousLoginScore { float: right; }

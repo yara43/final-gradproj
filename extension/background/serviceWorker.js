@@ -12,6 +12,30 @@ import { createNavigationSecurityEvent } from '../events/navigationEvents.js';
 import { createDownloadSecurityEvent } from '../events/downloadEvents.js';
 import { correlateSecurityEvents } from '../events/eventCorrelator.js';
 
+import { KNOWN_BRANDS } from '../engine/brandIdentity.js';
+
+// Only pass registry names to the scoring engine.
+function providerContext(host, credits) {
+  if (!Array.isArray(credits) || !credits.length) return;
+  const owns = brand => brand.canonicalDomains.some(d => host === d || host.endsWith('.' + d));
+  const owner = KNOWN_BRANDS.find(owns);
+  if (!owner) return;
+  const normalize = s => s.normalize('NFKC').toLowerCase().replace(/[أإآ]/g, 'ا').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  for (const credit of credits.slice(0, 3)) {
+    if (typeof credit !== 'string' || credit.length > 180 ||
+        !/^(?:powere?d by|developed by|تطوير بواسطة|مدعوم من)\s/i.test(credit)) continue;
+    const text = normalize(credit);
+    const provider = KNOWN_BRANDS.find(b => !owns(b) && [b.name, ...b.aliases].some(alias =>
+      alias.length >= 4 && text.endsWith(' ' + normalize(alias))));
+    if (provider) return {
+      provider: provider.name, severity: 'INFO',
+      title: 'Brand mismatch check — different software provider',
+      description: host + ' matches ' + owner.name + '. The page credits ' + provider.name +
+        ' as a provider. This alone does not establish impersonation or change the score.'
+    };
+  }
+}
+
 // In-memory cache with MV3 chrome.storage.session integration
 const focusKey = id => "loginFocus_" + id;
 const tabScanResults = new Map();
@@ -219,7 +243,11 @@ async function performTabScan(tabId, url, formMetadata = null, socialMeta = null
     formMetadata = { ...formMetadata, observedDestinations };
   }
 
+  const context = settings.protectionEnabled && settings.enableDomAnalysis && formMetadata?.hasPasswordInput
+    ? providerContext(new URL(url).hostname, socialMeta?.providerCredits) : undefined;
+  if (socialMeta) socialMeta = {...socialMeta, providerCredits: undefined, creditedProvider: context?.provider};
   const analysis = analyzePageSecurity(url, formMetadata, redirectData, settings, socialMeta, downloadContext);
+  if (context && !analysis.signals.some(s => s.type.startsWith('BRAND_'))) analysis.providerContext = context;
   if (privateLoginUrl(url)) {
     const ip = analysis.signals.find(sig => sig.id === 'SIGNAL_IP_HOST');
     if (ip) {
@@ -319,6 +347,17 @@ async function performTabScan(tabId, url, formMetadata = null, socialMeta = null
   analysis.timeline = finalizeSecurityTimeline(analysis,
     correlationRaisedScore ? correlated.reasons[0] ?? 'Related security evidence increased the assessment.' : undefined,
     timelineTabChange);
+  const priorLogin = await navigation?.previousLogin;
+  if (tabDocuments.get(tabId) !== navigation) return null;
+  if (settings.protectionEnabled && settings.enableDomAnalysis) {
+    if (formMetadata?.hasPasswordInput && analysis.score >= 60 && navigation?.documentId &&
+        cached?.documentId === navigation.documentId && cached.url === url) {
+      analysis.loginDocument = navigation.documentId;
+    } else if (!formMetadata?.hasPasswordInput && priorLogin?.until > Date.now() &&
+               navigation.url === url) {
+      analysis.previousLogin = priorLogin;
+    }
+  }
   tabScanResults.set(tabId, analysis);
   try {await chrome.tabs.sendMessage(tabId,{type:'LOGIN_PAGE_RISK',page:url,highRisk:analysis.score>=60});} catch { /* no content script */ }
   await setSessionData(`tab_${tabId}`, analysis);
@@ -463,6 +502,19 @@ chrome.webNavigation.onCommitted.addListener((details) => {
   void chrome.storage.session.remove(focusKey(details.tabId)).catch(()=>{});
   const tabId = details.tabId;
   const navigation = { url: details.url, documentId: details.documentId };
+  // One adjacent document only. Never carry a score into the current assessment.
+  const previous = tabScanResults.get(tabId);
+  const previousDoc = tabDocuments.get(tabId);
+  if (details.documentId && details.transitionType !== 'reload' &&
+      !details.transitionQualifiers?.includes('forward_back')) {
+    navigation.previousLogin = Promise.resolve(previous ?? getSessionData('tab_' + tabId)).then(last => {
+      if (!last?.loginDocument || last.loginDocument === details.documentId ||
+          (previousDoc && previousDoc.documentId !== last.loginDocument)) return;
+      const from = parseHttpUrl(last.url), to = parseHttpUrl(details.url);
+      if (!from || !to || from.origin !== to.origin || from.pathname === to.pathname && from.search === to.search) return;
+      return {score: last.score, until: last.timestamp + 300000};
+    });
+  }
   const pending = portalReturns.get(tabId);
   if (pending) {
     if (!pending.doc && details.documentId && pending.until > Date.now() &&

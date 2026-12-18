@@ -40,7 +40,7 @@
             <span id="targetBrandBadge" class="brand-tag hidden">Impersonation</span>
           </div>
           <div class="score-display">
-            <span class="score-label">RISK SCORE</span>
+            <span class="score-label">CURRENT PAGE RISK</span>
             <span id="scoreValue" class="score-num">0</span>
             <span class="score-max">/100</span>
           </div>
@@ -52,6 +52,10 @@
         </div>
       </div>
 
+      <div id="previousLogin" hidden>
+        <strong>Previous Login Risk <span id="previousLoginScore"></span></strong>
+        <div>Earlier sign-in page in this tab. The current score is independent.</div>
+      </div>
       <p id="loginOwner" hidden></p>
       <!-- Human-Readable Summary -->
       <div class="section">
@@ -69,6 +73,7 @@
         <div class="section-header">
           <span class="section-title">Detected Evidence (<span id="signalsCount">0</span>)</span>
         </div>
+        <div id="providerNote" class="signal-card" role="note" hidden></div>
         <div id="signalsContainer" class="signals-container">
           <!-- Injected dynamically -->
         </div>

@@ -1515,6 +1515,9 @@
 
   // extension/engine/brandIdentity.js
   var KNOWN_BRANDS = [
+    // Identity references only. Do not discount risk on university domains.
+    { id: "alex-national-university", name: "Alexandria National University", canonicalDomains: ["anu.edu.eg"], aliases: ["Alex National University", "\u062C\u0627\u0645\u0639\u0629 \u0627\u0644\u0625\u0633\u0643\u0646\u062F\u0631\u064A\u0629 \u0627\u0644\u0623\u0647\u0644\u064A\u0629"], keywords: [], category: "OTHER", mismatchOnly: true },
+    { id: "mansoura-university", name: "Mansoura University", canonicalDomains: ["mans.edu.eg"], aliases: ["\u062C\u0627\u0645\u0639\u0629 \u0627\u0644\u0645\u0646\u0635\u0648\u0631\u0629"], keywords: [], category: "OTHER", mismatchOnly: true },
     { id: "fawry", name: "Fawry", canonicalDomains: ["fawry.com"], aliases: ["fawry", "\u0641\u0648\u0631\u064A"], keywords: ["fawry"], category: "FINANCIAL" },
     { id: "banque-misr", name: "Banque Misr", canonicalDomains: ["banquemisr.com"], aliases: ["banque misr", "\u0628\u0646\u0643 \u0645\u0635\u0631"], keywords: ["banquemisr"], category: "FINANCIAL" },
     { id: "bosta", name: "Bosta", canonicalDomains: ["bosta.co"], aliases: ["bosta", "\u0628\u0648\u0633\u0637\u0629"], keywords: ["bosta"], category: "LOGISTICS" },
@@ -1761,6 +1764,7 @@
     const rawTitle = pageTitle || "";
     const title = normalizeIdentity(rawTitle);
     const titleParts = rawTitle.split(/\s+(?:[|·–—-])\s+/u).map(normalizeIdentity);
+    const primary = normalizeIdentity(socialMeta?.primaryHeading ?? "");
     const headings = visibleTokens.map(normalizeIdentity);
     const forms = (formMeta?.suspiciousForms ?? []).filter((form) => form.hasPasswordField || form.has2FAField);
     const labels = [
@@ -1775,14 +1779,18 @@
       const official = provider ? brand.canonicalDomains.includes(host) && host !== provider : matchesBrandHost(host, brand.canonicalDomains);
       const mentioned = [title, ...headings].some((text) => names.some((name) => text === name || name.length > 1 && ` ${text} `.includes(` ${name} `)));
       const titleMention = names.some((name) => name.length > 1 && title === name);
-      return { brand, formClaim, titleClaim, titleMention, hostMatch, official, mentioned };
+      const pageClaim = titleMention && names.some((name) => name.length > 1 && name === primary);
+      return { brand, pageClaim, formClaim, titleClaim, titleMention, hostMatch, official, mentioned };
     }).sort((a, b) => a.brand.id.localeCompare(b.brand.id));
     const owner = rows.find((row2) => row2.official);
     const formClaims = rows.filter((row2) => row2.formClaim);
     const titleClaims = rows.filter((row2) => row2.titleClaim);
-    const row = (formClaims.length === 1 ? formClaims[0] : void 0) ?? owner ?? (titleClaims.length === 1 ? titleClaims[0] : void 0) ?? rows.find((row2) => row2.titleMention) ?? rows.find((row2) => row2.hostMatch);
+    const pageClaims = rows.filter((item) => item.pageClaim);
+    const hasLogin = forms.length > 0 || formMeta?.hasPasswordInput;
+    const competing = formClaims.length ? void 0 : hasLogin && titleClaims.length === 1 ? titleClaims[0] : (owner || hasLogin) && !titleClaims.length && pageClaims.length === 1 ? pageClaims[0] : void 0;
+    const row = competing ?? (formClaims.length === 1 ? formClaims[0] : void 0) ?? owner ?? (titleClaims.length === 1 ? titleClaims[0] : void 0) ?? rows.find((row2) => row2.titleMention) ?? rows.find((row2) => row2.hostMatch);
     if (!row) return null;
-    const hasIdentityClaim = formClaims.length === 1 && row.formClaim || formClaims.length === 0 && titleClaims.length === 1 && row.titleClaim;
+    const hasIdentityClaim = row === competing || formClaims.length === 1 && row.formClaim || formClaims.length === 0 && titleClaims.length === 1 && row.titleClaim;
     return {
       candidateName: row.brand.name,
       confidence: row.official ? 0.99 : 0.85,
@@ -1794,7 +1802,7 @@
       mentionedBrandIds: rows.filter((r) => r.mentioned).map((r) => r.brand.id),
       canonicalDomains: row.brand.canonicalDomains,
       knownAuthDomains: row.brand.knownAuthDomains,
-      evidence: [row.official ? "Official domain" : row.formClaim ? "Brand claim inside credential form" : row.titleClaim ? "Page title claims a brand login" : row.titleMention ? "Brand name in page title" : "Brand token in hostname"]
+      evidence: [row.official ? "Official domain" : row.formClaim ? "Brand claim inside credential form" : row.pageClaim ? "Page title and visible main heading agree" : row.titleClaim ? "Page title claims a brand login" : row.titleMention ? "Brand name in page title" : "Brand token in hostname"]
     };
   }
   function evaluateBrandDomainMismatch(hostname, candidate, formMeta, pageUrl, loginProviders) {
@@ -1842,6 +1850,7 @@
     if (!candidate) return null;
     const evalResult = evaluateBrandDomainMismatch(hostname, candidate, formMeta, pageUrl, loginProviders);
     if (!evalResult) return null;
+    if (evalResult.isOfficial && customBrands.some((b) => b.id === candidate.knownBrandId && b.mismatchOnly)) return null;
     const matchedBrand = customBrands.find((b) => b.name === candidate.candidateName) || {
       id: candidate.candidateName.toLowerCase().replace(/[^a-z0-9]/g, ""),
       name: candidate.candidateName,
@@ -2736,6 +2745,7 @@
       rawUrl,
       settings.loginProviders
     );
+    const brandMismatchWeight = 40;
     const brandSignals = [];
     if (brandEval && !brandEval.isOfficial) {
       if (brandEval.isFreeHostingAbuse) {
@@ -2761,7 +2771,7 @@
           category: "TYPOSQUATTING",
           type: "BRAND_DOMAIN_MISMATCH",
           severity: "HIGH",
-          weight: 40,
+          weight: brandMismatchWeight,
           title: `Brand Domain Mismatch (${brandEval.brand.name})`,
           description: `Page appears to represent ${brandEval.brand.name}, but hostname (${domain}) does not match official ${brandEval.brand.canonicalDomains[0]}.`,
           confidence: 0.95,
@@ -2787,6 +2797,19 @@
       ...downloadSignals,
       ...redirectSignals
     ];
+    if (!brandSignals.length && socialMeta?.creditedProvider && formSignals.some((s) => s.type === "PASSWORD_FORM_GET_SUBMISSION")) {
+      allSignals.unshift({
+        id: "SIGNAL_PROVIDER_MISMATCH",
+        category: "TYPOSQUATTING",
+        type: "BRAND_PROVIDER_MISMATCH",
+        severity: "HIGH",
+        weight: brandMismatchWeight,
+        title: "Brand provider mismatch (" + socialMeta.creditedProvider + ")",
+        description: domain + " credits " + socialMeta.creditedProvider + " on a sensitive GET form. Verify the sign-in destination. Impersonation is unconfirmed.",
+        confidence: 0.5,
+        evidence: { provider: socialMeta.creditedProvider, domain }
+      });
+    }
     const hasTyposquatOrHomoglyph = typosquatResult.signals.some(
       (s) => s.type === "HOMOGLYPH_SUBSTITUTION" || s.type === "TYPOSQUAT_DISTANCE_1" || s.type === "BRAND_COMBOSQUATTING"
     ) || brandSignals.length > 0;
@@ -3731,6 +3754,24 @@
   }
 
   // extension/background/serviceWorker.js
+  function providerContext(host, credits) {
+    if (!Array.isArray(credits) || !credits.length) return;
+    const owns = (brand) => brand.canonicalDomains.some((d) => host === d || host.endsWith("." + d));
+    const owner = KNOWN_BRANDS.find(owns);
+    if (!owner) return;
+    const normalize = (s) => s.normalize("NFKC").toLowerCase().replace(/[أإآ]/g, "\u0627").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    for (const credit of credits.slice(0, 3)) {
+      if (typeof credit !== "string" || credit.length > 180 || !/^(?:powere?d by|developed by|تطوير بواسطة|مدعوم من)\s/i.test(credit)) continue;
+      const text = normalize(credit);
+      const provider = KNOWN_BRANDS.find((b) => !owns(b) && [b.name, ...b.aliases].some((alias) => alias.length >= 4 && text.endsWith(" " + normalize(alias))));
+      if (provider) return {
+        provider: provider.name,
+        severity: "INFO",
+        title: "Brand mismatch check \u2014 different software provider",
+        description: host + " matches " + owner.name + ". The page credits " + provider.name + " as a provider. This alone does not establish impersonation or change the score."
+      };
+    }
+  }
   var focusKey = (id) => "loginFocus_" + id;
   var tabScanResults = /* @__PURE__ */ new Map();
   var tabRedirectHistory = /* @__PURE__ */ new Map();
@@ -3879,7 +3920,10 @@
       ).map((event) => event.destinationUrl);
       formMetadata = { ...formMetadata, observedDestinations };
     }
+    const context = settings.protectionEnabled && settings.enableDomAnalysis && formMetadata?.hasPasswordInput ? providerContext(new URL(url).hostname, socialMeta?.providerCredits) : void 0;
+    if (socialMeta) socialMeta = { ...socialMeta, providerCredits: void 0, creditedProvider: context?.provider };
     const analysis = analyzePageSecurity(url, formMetadata, redirectData, settings, socialMeta, downloadContext);
+    if (context && !analysis.signals.some((s) => s.type.startsWith("BRAND_"))) analysis.providerContext = context;
     if (privateLoginUrl(url)) {
       const ip = analysis.signals.find((sig) => sig.id === "SIGNAL_IP_HOST");
       if (ip) {
@@ -3968,6 +4012,15 @@
       correlationRaisedScore ? correlated.reasons[0] ?? "Related security evidence increased the assessment." : void 0,
       timelineTabChange
     );
+    const priorLogin = await navigation?.previousLogin;
+    if (tabDocuments.get(tabId) !== navigation) return null;
+    if (settings.protectionEnabled && settings.enableDomAnalysis) {
+      if (formMetadata?.hasPasswordInput && analysis.score >= 60 && navigation?.documentId && cached?.documentId === navigation.documentId && cached.url === url) {
+        analysis.loginDocument = navigation.documentId;
+      } else if (!formMetadata?.hasPasswordInput && priorLogin?.until > Date.now() && navigation.url === url) {
+        analysis.previousLogin = priorLogin;
+      }
+    }
     tabScanResults.set(tabId, analysis);
     try {
       await chrome.tabs.sendMessage(tabId, { type: "LOGIN_PAGE_RISK", page: url, highRisk: analysis.score >= 60 });
@@ -4082,6 +4135,16 @@
     });
     const tabId = details.tabId;
     const navigation = { url: details.url, documentId: details.documentId };
+    const previous = tabScanResults.get(tabId);
+    const previousDoc = tabDocuments.get(tabId);
+    if (details.documentId && details.transitionType !== "reload" && !details.transitionQualifiers?.includes("forward_back")) {
+      navigation.previousLogin = Promise.resolve(previous ?? getSessionData("tab_" + tabId)).then((last) => {
+        if (!last?.loginDocument || last.loginDocument === details.documentId || previousDoc && previousDoc.documentId !== last.loginDocument) return;
+        const from = parseHttpUrl(last.url), to = parseHttpUrl(details.url);
+        if (!from || !to || from.origin !== to.origin || from.pathname === to.pathname && from.search === to.search) return;
+        return { score: last.score, until: last.timestamp + 3e5 };
+      });
+    }
     const pending = portalReturns.get(tabId);
     if (pending) {
       if (!pending.doc && details.documentId && pending.until > Date.now() && privateLoginUrl(details.url) === pending.url) pending.doc = details.documentId;

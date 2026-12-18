@@ -69,6 +69,7 @@ function analyzePageSecurity(rawUrl, formMetadata, redirectData, customSettings,
     rawUrl,
     settings.loginProviders
   );
+  const brandMismatchWeight = 40;
   const brandSignals = [];
   if (brandEval && !brandEval.isOfficial) {
     if (brandEval.isFreeHostingAbuse) {
@@ -94,7 +95,7 @@ function analyzePageSecurity(rawUrl, formMetadata, redirectData, customSettings,
         category: "TYPOSQUATTING",
         type: "BRAND_DOMAIN_MISMATCH",
         severity: "HIGH",
-        weight: 40,
+        weight: brandMismatchWeight,
         title: `Brand Domain Mismatch (${brandEval.brand.name})`,
         description: `Page appears to represent ${brandEval.brand.name}, but hostname (${domain}) does not match official ${brandEval.brand.canonicalDomains[0]}.`,
         confidence: 0.95,
@@ -120,6 +121,18 @@ function analyzePageSecurity(rawUrl, formMetadata, redirectData, customSettings,
     ...downloadSignals,
     ...redirectSignals
   ];
+  // A separate provider on a sensitive GET form warrants review, not a spoofing penalty.
+  if (!brandSignals.length && socialMeta?.creditedProvider &&
+      formSignals.some(s => s.type === 'PASSWORD_FORM_GET_SUBMISSION')) {
+    allSignals.unshift({
+      id: 'SIGNAL_PROVIDER_MISMATCH', category: 'TYPOSQUATTING',
+      type: 'BRAND_PROVIDER_MISMATCH', severity: 'HIGH', weight: brandMismatchWeight,
+      title: 'Brand provider mismatch (' + socialMeta.creditedProvider + ')',
+      description: domain + ' credits ' + socialMeta.creditedProvider +
+        ' on a sensitive GET form. Verify the sign-in destination. Impersonation is unconfirmed.',
+      confidence: 0.5, evidence: {provider: socialMeta.creditedProvider, domain}
+    });
+  }
   const hasTyposquatOrHomoglyph = typosquatResult.signals.some(
     (s) => s.type === "HOMOGLYPH_SUBSTITUTION" || s.type === "TYPOSQUAT_DISTANCE_1" || s.type === "BRAND_COMBOSQUATTING"
   ) || brandSignals.length > 0;

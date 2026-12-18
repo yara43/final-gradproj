@@ -23,6 +23,7 @@ export interface BrandIdentity {
   id: string;
   name: string;
   canonicalDomains: string[];
+  mismatchOnly?: boolean;
   regionalDomains?: string[];
   knownAuthDomains?: string[];
   knownPaymentDomains?: string[];
@@ -46,6 +47,9 @@ export interface BrandIdentityCandidate {
 }
 
 export const KNOWN_BRANDS: BrandIdentity[] = [
+  // Identity references only. Do not discount risk on university domains.
+  { id: 'alex-national-university', name: 'Alexandria National University', canonicalDomains: ['anu.edu.eg'], aliases: ['Alex National University', 'جامعة الإسكندرية الأهلية'], keywords: [], category: 'OTHER', mismatchOnly: true },
+  { id: 'mansoura-university', name: 'Mansoura University', canonicalDomains: ['mans.edu.eg'], aliases: ['جامعة المنصورة'], keywords: [], category: 'OTHER', mismatchOnly: true },
   { id: 'fawry', name: 'Fawry', canonicalDomains: ['fawry.com'], aliases: ['fawry', 'فوري'], keywords: ['fawry'], category: 'FINANCIAL' },
   { id: 'banque-misr', name: 'Banque Misr', canonicalDomains: ['banquemisr.com'], aliases: ['banque misr', 'بنك مصر'], keywords: ['banquemisr'], category: 'FINANCIAL' },
   { id: 'bosta', name: 'Bosta', canonicalDomains: ['bosta.co'], aliases: ['bosta', 'بوسطة'], keywords: ['bosta'], category: 'LOGISTICS' },
@@ -319,6 +323,7 @@ export function inferBrandIdentity(
   const rawTitle = pageTitle || '';
   const title = normalizeIdentity(rawTitle);
   const titleParts = rawTitle.split(/\s+(?:[|·–—-])\s+/u).map(normalizeIdentity);
+  const primary = normalizeIdentity(socialMeta?.primaryHeading ?? '');
   const headings = visibleTokens.map(normalizeIdentity);
   const forms = (formMeta?.suspiciousForms ?? []).filter(form => form.hasPasswordField || form.has2FAField);
   const labels = [...forms.flatMap(form => form.identityLabels ?? []),
@@ -338,16 +343,23 @@ export function inferBrandIdentity(
     const mentioned = [title, ...headings].some(text => names.some(name =>
       text === name || (name.length > 1 && ` ${text} `.includes(` ${name} `))));
     const titleMention = names.some(name => name.length > 1 && title === name);
-    return { brand, formClaim, titleClaim, titleMention, hostMatch, official, mentioned };
+    // visibleTokens also contains the title. Require independent evidence from an H1.
+    const pageClaim = titleMention && names.some(name => name.length > 1 && name === primary);
+    return { brand, pageClaim, formClaim, titleClaim, titleMention, hostMatch, official, mentioned };
   }).sort((a, b) => a.brand.id.localeCompare(b.brand.id));
   const owner = rows.find(row => row.official);
   const formClaims = rows.filter(row => row.formClaim);
   const titleClaims = rows.filter(row => row.titleClaim);
-  const row = (formClaims.length === 1 ? formClaims[0] : undefined) ?? owner ??
+  const pageClaims = rows.filter(item => item.pageClaim);
+  const hasLogin = forms.length > 0 || formMeta?.hasPasswordInput;
+  const competing = formClaims.length ? undefined :
+    hasLogin && titleClaims.length === 1 ? titleClaims[0] :
+    (owner || hasLogin) && !titleClaims.length && pageClaims.length === 1 ? pageClaims[0] : undefined;
+  const row = competing ?? (formClaims.length === 1 ? formClaims[0] : undefined) ?? owner ??
     (titleClaims.length === 1 ? titleClaims[0] : undefined) ??
     rows.find(row => row.titleMention) ?? rows.find(row => row.hostMatch);
   if (!row) return null;
-  const hasIdentityClaim = formClaims.length === 1 && row.formClaim ||
+  const hasIdentityClaim = row === competing || formClaims.length === 1 && row.formClaim ||
     formClaims.length === 0 && titleClaims.length === 1 && row.titleClaim;
   return {
     candidateName: row.brand.name, confidence: row.official ? 0.99 : 0.85,
@@ -357,7 +369,7 @@ export function inferBrandIdentity(
     domainOwnerId: owner?.brand.id, mentionedBrandIds: rows.filter(r => r.mentioned).map(r => r.brand.id),
     canonicalDomains: row.brand.canonicalDomains, knownAuthDomains: row.brand.knownAuthDomains,
     evidence: [row.official ? 'Official domain' : row.formClaim ? 'Brand claim inside credential form' :
-      row.titleClaim ? 'Page title claims a brand login' :
+      row.pageClaim ? 'Page title and visible main heading agree' : row.titleClaim ? 'Page title claims a brand login' :
       row.titleMention ? 'Brand name in page title' : 'Brand token in hostname']
   };
 }
@@ -439,6 +451,7 @@ export function evaluateBrandImpersonation(
 
   const evalResult = evaluateBrandDomainMismatch(hostname, candidate, formMeta, pageUrl, loginProviders);
   if (!evalResult) return null;
+  if (evalResult.isOfficial && customBrands.some(b => b.id === candidate.knownBrandId && b.mismatchOnly)) return null;
 
   const matchedBrand: BrandIdentity = customBrands.find(b => b.name === candidate.candidateName) || {
     id: candidate.candidateName.toLowerCase().replace(/[^a-z0-9]/g, ''),

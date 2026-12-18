@@ -1,6 +1,9 @@
 import { parseDomainHost } from './domainParser.js';
 import { approvedProviders, httpOrigin } from '../config/loginPolicy.js';
 const KNOWN_BRANDS = [
+  // Identity references only. Do not discount risk on university domains.
+  { id: "alex-national-university", name: "Alexandria National University", canonicalDomains: ["anu.edu.eg"], aliases: ["Alex National University", "\u062C\u0627\u0645\u0639\u0629 \u0627\u0644\u0625\u0633\u0643\u0646\u062F\u0631\u064A\u0629 \u0627\u0644\u0623\u0647\u0644\u064A\u0629"], keywords: [], category: "OTHER", mismatchOnly: true },
+  { id: "mansoura-university", name: "Mansoura University", canonicalDomains: ["mans.edu.eg"], aliases: ["\u062C\u0627\u0645\u0639\u0629 \u0627\u0644\u0645\u0646\u0635\u0648\u0631\u0629"], keywords: [], category: "OTHER", mismatchOnly: true },
   { id: "fawry", name: "Fawry", canonicalDomains: ["fawry.com"], aliases: ["fawry", "\u0641\u0648\u0631\u064A"], keywords: ["fawry"], category: "FINANCIAL" },
   { id: "banque-misr", name: "Banque Misr", canonicalDomains: ["banquemisr.com"], aliases: ["banque misr", "\u0628\u0646\u0643 \u0645\u0635\u0631"], keywords: ["banquemisr"], category: "FINANCIAL" },
   { id: "bosta", name: "Bosta", canonicalDomains: ["bosta.co"], aliases: ["bosta", "\u0628\u0648\u0633\u0637\u0629"], keywords: ["bosta"], category: "LOGISTICS" },
@@ -247,6 +250,7 @@ function inferBrandIdentity(hostname, pageTitle, visibleTokens = [], formMeta, s
   const rawTitle = pageTitle || "";
   const title = normalizeIdentity(rawTitle);
   const titleParts = rawTitle.split(/\s+(?:[|·–—-])\s+/u).map(normalizeIdentity);
+  const primary = normalizeIdentity(socialMeta?.primaryHeading ?? "");
   const headings = visibleTokens.map(normalizeIdentity);
   const forms = (formMeta?.suspiciousForms ?? []).filter((form) => form.hasPasswordField || form.has2FAField);
   const labels = [
@@ -261,14 +265,18 @@ function inferBrandIdentity(hostname, pageTitle, visibleTokens = [], formMeta, s
     const official = provider ? brand.canonicalDomains.includes(host) && host !== provider : matchesBrandHost(host, brand.canonicalDomains);
     const mentioned = [title, ...headings].some((text) => names.some((name) => text === name || name.length > 1 && ` ${text} `.includes(` ${name} `)));
     const titleMention = names.some((name) => name.length > 1 && title === name);
-    return { brand, formClaim, titleClaim, titleMention, hostMatch, official, mentioned };
+    const pageClaim = titleMention && names.some((name) => name.length > 1 && name === primary);
+    return { brand, pageClaim, formClaim, titleClaim, titleMention, hostMatch, official, mentioned };
   }).sort((a, b) => a.brand.id.localeCompare(b.brand.id));
   const owner = rows.find((row2) => row2.official);
   const formClaims = rows.filter((row2) => row2.formClaim);
   const titleClaims = rows.filter((row2) => row2.titleClaim);
-  const row = (formClaims.length === 1 ? formClaims[0] : void 0) ?? owner ?? (titleClaims.length === 1 ? titleClaims[0] : void 0) ?? rows.find((row2) => row2.titleMention) ?? rows.find((row2) => row2.hostMatch);
+  const pageClaims = rows.filter((item) => item.pageClaim);
+  const hasLogin = forms.length > 0 || formMeta?.hasPasswordInput;
+  const competing = formClaims.length ? void 0 : hasLogin && titleClaims.length === 1 ? titleClaims[0] : (owner || hasLogin) && !titleClaims.length && pageClaims.length === 1 ? pageClaims[0] : void 0;
+  const row = competing ?? (formClaims.length === 1 ? formClaims[0] : void 0) ?? owner ?? (titleClaims.length === 1 ? titleClaims[0] : void 0) ?? rows.find((row2) => row2.titleMention) ?? rows.find((row2) => row2.hostMatch);
   if (!row) return null;
-  const hasIdentityClaim = formClaims.length === 1 && row.formClaim || formClaims.length === 0 && titleClaims.length === 1 && row.titleClaim;
+  const hasIdentityClaim = row === competing || formClaims.length === 1 && row.formClaim || formClaims.length === 0 && titleClaims.length === 1 && row.titleClaim;
   return {
     candidateName: row.brand.name,
     confidence: row.official ? 0.99 : 0.85,
@@ -280,7 +288,7 @@ function inferBrandIdentity(hostname, pageTitle, visibleTokens = [], formMeta, s
     mentionedBrandIds: rows.filter((r) => r.mentioned).map((r) => r.brand.id),
     canonicalDomains: row.brand.canonicalDomains,
     knownAuthDomains: row.brand.knownAuthDomains,
-    evidence: [row.official ? "Official domain" : row.formClaim ? "Brand claim inside credential form" : row.titleClaim ? "Page title claims a brand login" : row.titleMention ? "Brand name in page title" : "Brand token in hostname"]
+    evidence: [row.official ? "Official domain" : row.formClaim ? "Brand claim inside credential form" : row.pageClaim ? "Page title and visible main heading agree" : row.titleClaim ? "Page title claims a brand login" : row.titleMention ? "Brand name in page title" : "Brand token in hostname"]
   };
 }
 function evaluateBrandDomainMismatch(hostname, candidate, formMeta, pageUrl, loginProviders) {
@@ -328,6 +336,7 @@ function evaluateBrandImpersonation(hostname, pageTitle, visibleTokens = [], for
   if (!candidate) return null;
   const evalResult = evaluateBrandDomainMismatch(hostname, candidate, formMeta, pageUrl, loginProviders);
   if (!evalResult) return null;
+  if (evalResult.isOfficial && customBrands.some((b) => b.id === candidate.knownBrandId && b.mismatchOnly)) return null;
   const matchedBrand = customBrands.find((b) => b.name === candidate.candidateName) || {
     id: candidate.candidateName.toLowerCase().replace(/[^a-z0-9]/g, ""),
     name: candidate.candidateName,
