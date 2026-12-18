@@ -121,16 +121,17 @@ function analyzePageSecurity(rawUrl, formMetadata, redirectData, customSettings,
     ...downloadSignals,
     ...redirectSignals
   ];
-  // A separate provider on a sensitive GET form warrants review, not a spoofing penalty.
-  if (!brandSignals.length && socialMeta?.creditedProvider &&
-      formSignals.some(s => s.type === 'PASSWORD_FORM_GET_SUBMISSION')) {
+  if (!brandSignals.length && socialMeta?.creditedProvider && formSignals.some((s) => s.type === "PASSWORD_FORM_GET_SUBMISSION")) {
     allSignals.unshift({
-      id: 'SIGNAL_PROVIDER_MISMATCH', category: 'TYPOSQUATTING',
-      type: 'BRAND_PROVIDER_MISMATCH', severity: 'HIGH', weight: brandMismatchWeight,
-      title: 'Brand provider mismatch (' + socialMeta.creditedProvider + ')',
-      description: domain + ' credits ' + socialMeta.creditedProvider +
-        ' on a sensitive GET form. Verify the sign-in destination. Impersonation is unconfirmed.',
-      confidence: 0.5, evidence: {provider: socialMeta.creditedProvider, domain}
+      id: "SIGNAL_PROVIDER_MISMATCH",
+      category: "TYPOSQUATTING",
+      type: "BRAND_PROVIDER_MISMATCH",
+      severity: "HIGH",
+      weight: brandMismatchWeight,
+      title: "Brand provider mismatch (" + socialMeta.creditedProvider + ")",
+      description: domain + " credits " + socialMeta.creditedProvider + " on a sensitive GET form. Verify the sign-in destination. Impersonation is unconfirmed.",
+      confidence: 0.5,
+      evidence: { provider: socialMeta.creditedProvider, domain }
     });
   }
   const hasTyposquatOrHomoglyph = typosquatResult.signals.some(
