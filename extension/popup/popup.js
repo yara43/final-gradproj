@@ -139,6 +139,12 @@ function renderAnalysis(analysis) {
 
   verdictBadge.textContent = verdictDisplayMap[analysis.verdict] || 'SAFE';
   scoreValue.textContent = analysis.score;
+  const prior = analysis.previousLogin;
+  const note = document.getElementById('previousLogin');
+  if (note) {
+    note.hidden = !(prior?.until > Date.now() && currentSettings?.protectionEnabled);
+    document.getElementById('previousLoginScore').textContent = note.hidden ? '' : prior.score + '/100';
+  }
   domainName.textContent = analysis.domain || analysis.url;
   scanTime.textContent = (analysis.scanDurationMs || 0) + 'ms';
 
@@ -182,15 +188,22 @@ function renderAnalysis(analysis) {
 
   // Evidence / Signals List
   signalsContainer.textContent = '';
-  signalsCount.textContent = (analysis.signals || []).length;
+  const evidence = [...(analysis.signals || [])];
+  const providerNote = document.getElementById('providerNote');
+  if (providerNote) {
+    providerNote.hidden = !analysis.providerContext;
+    providerNote.textContent = analysis.providerContext
+      ? analysis.providerContext.title + ' · ' + analysis.providerContext.description : '';
+  }
+  signalsCount.textContent = evidence.length;
 
-  if (!analysis.signals || analysis.signals.length === 0) {
+  if (!evidence.length) {
     const emptyDiv = document.createElement('div');
     emptyDiv.style.cssText = 'padding: 12px; color: #64748B; font-size: 11px; text-align: center;';
     emptyDiv.textContent = 'No threat signals or suspicious behaviors detected.';
     signalsContainer.appendChild(emptyDiv);
   } else {
-    for (const sig of analysis.signals) {
+    for (const sig of evidence) {
       const card = document.createElement('div');
       card.className = 'signal-card';
 
@@ -382,6 +395,8 @@ function renderSystemPage(url) {
   li.textContent = 'Internal browser system page (safe by default).';
   reasonsList.appendChild(li);
 
+  const providerNote = document.getElementById('providerNote');
+  if (providerNote) providerNote.hidden = true;
   document.getElementById('signalsCount').textContent = '0';
   const signalsContainer = document.getElementById('signalsContainer');
   signalsContainer.textContent = '';

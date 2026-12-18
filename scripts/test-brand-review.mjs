@@ -290,9 +290,108 @@ check('Timeline keeps the observed tab change and places assessment last chronol
   assert.equal(timeline.at(-1).type, 'RISK_CALC');
   assert.ok(timeline.every((event, index) => !index || event.timestamp >= timeline[index - 1].timestamp));
 });
+check('University portal identity changes and returns at the same URL', () => {
+  const url = 'https://sis.anu.edu.eg/static/index.html';
+  const page = (pageTitle, primaryHeading) => analyzePageSecurity(url,
+    {pageTitle, suspiciousForms: []}, undefined, undefined,
+    {primaryHeading, detectedPhrases: [], visibleHeadingsSample: [pageTitle, 'Powered by Mansoura University']});
+  const original = page('Alex National University', 'Alex National University');
+  const changed = page('Mansoura University', 'جامعة المنصورة');
+  const restored = page('Alex National University', 'Alex National University');
+  assert.ok(!original.signals.some(isImpersonation));
+  assert.equal(changed.signals.find(isImpersonation)?.evidence.brand, 'Mansoura University');
+  assert.equal(restored.score, original.score);
+  assert.ok(!restored.signals.some(isImpersonation));
+  console.log('Synthetic ANU page scores:', original.score, changed.score, restored.score);
+});
+check('A competing login title on a registered host works across brands', () => {
+  for (const [host, title] of [['facebook.com','PayPal Login'], ['sis.anu.edu.eg','تسجيل الدخول إلى جامعة المنصورة']]) {
+    const result = analyzePageSecurity('https://' + host + '/', form('Username', title));
+    assert.ok(result.signals.some(isImpersonation), host);
+  }
+});
+check('Mentions, repeated title samples and articles alone do not establish login ownership', () => {
+  for (const [host, primaryHeading] of [['sis.anu.edu.eg','Powered by Mansoura University'], ['news.example','Mansoura University']]) {
+    const result = analyzePageSecurity('https://' + host + '/', {pageTitle:'Mansoura University', suspiciousForms:[]},
+      undefined, undefined, {primaryHeading, detectedPhrases: [], visibleHeadingsSample:['Mansoura University']});
+    assert.ok(!result.signals.some(isImpersonation));
+  }
+});
 const normal=await hostedLogin('Members login'), branded=await hostedLogin('Sign in to GitHub'), restored=await hostedLogin('Members login');
 check('Hosted form changes on the same tab without a reload',()=>{assert.ok(normal.score<40);assert.ok(branded.score>=60);assert.ok(branded.signals.some(s=>s.type==='BRAND_IMPERSONATION_FREE_HOSTING'));assert.equal(restored.score,normal.score);console.log('Same tab scores:',normal.score,branded.score,restored.score)});
 check('Hosted login event alone is not high risk',()=>assert.ok(correlateSecurityEvents({tabId:12,url:'https://xyz.github.io',domain:'xyz.github.io',events:[{type:'CREDENTIAL_FORM_DETECTED',hasPasswordField:true,formType:'LOGIN'}]}).score<40));
 let code=readFileSync(new URL('../src/core/tests/testSuite.ts',import.meta.url),'utf8').replace(/^import .* from '..\/types';/m,'').replace("'../engine/riskScoring'",JSON.stringify(new URL('../extension/engine/riskScoring.js',import.meta.url).href));let {runSecurityTestSuite}=await import('data:text/javascript;base64,'+Buffer.from(stripTypeScriptTypes(code)).toString('base64'));const baseline=await runSecurityTestSuite();const payment=baseline.results.find(r=>r.id==='scenario_17_payment_free_hosting').analysis;
 check('Unknown checkout retains financial signal without a false brand',()=>{assert.ok(payment.signals.some(s=>s.type==='FINANCIAL_DATA_COLLECTION'));assert.ok(!payment.signals.some(s=>s.type.startsWith('BRAND_')))});
+// Replay the same document against the worker Chrome actually loads.
+await import('../extension/background/worker.bundle.js');
+const portalUrl = 'https://sis.anu.edu.eg/static/index.html';
+async function scanProvider(pageTitle, providerCredits) {
+  const metadata = form('Username', pageTitle);
+  Object.assign(metadata.suspiciousForms[0], {method:'GET', hasSubmittableSensitiveField:true, action:portalUrl});
+  return (await new Promise(resolve => receive({
+    type:'PHISHGUARD_DOM_METADATA', formMetadata:metadata,
+    socialMeta:{providerCredits, detectedPhrases:[], visibleHeadingsSample:[pageTitle]}
+  }, {frameId:0, documentId:'credits', url:portalUrl, tab:{id:908,url:portalUrl}}, resolve))).result;
+}
+const credit = ['Powerd by Ibn Alhaitham e-SIS software, intlaqcit - Mansoura University'];
+const plain = await scanProvider('Alex National University', []);
+const attributed = await scanProvider('Alex National University', credit);
+const conflicting = await scanProvider('Mansoura University Login', credit);
+check('Provider mismatch on sensitive GET uses the existing weight once', () => {
+  console.log('Portal GET scores:', plain.score, attributed.score, conflicting.score);
+  assert.equal(plain.providerContext, undefined);
+  const matches = attributed.signals.filter(s => s.type === 'BRAND_PROVIDER_MISMATCH');
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].weight, 40);
+  assert.equal(attributed.score, plain.score + 40);
+  assert.ok(!conflicting.signals.some(s => s.type === 'BRAND_PROVIDER_MISMATCH'));
+  assert.ok(!attributed.signals.some(isImpersonation));
+  assert.equal(conflicting.providerContext, undefined);
+  assert.ok(conflicting.signals.some(isImpersonation));
+});
+async function followLogin(id, target, expected, transitionType = 'link') {
+  const page = 'https://college.example/login';
+  const login = form('Student login', 'Student login');
+  Object.assign(login.suspiciousForms[0], {action:'https://external.example/auth', hasSubmittableSensitiveField:true});
+  const first = await reportForm(id, page, login, 'before');
+  assert.ok(first.result.score >= 60);
+  commit({tabId:id, documentId:'after', frameId:0, url:target, transitionType});
+  const {result} = await reportForm(id,target,{pageTitle:'Home',formsCount:0,suspiciousForms:[]},'after');
+  assert.equal(result.score, 0);
+  assert.equal(result.previousLogin?.score, expected ? first.result.score : undefined);
+  commit({tabId:id, documentId:'next', frameId:0, url:'https://college.example/next'});
+  const next = await reportForm(id,'https://college.example/next',{formsCount:0},'next');
+  assert.equal(next.result.previousLogin, undefined);
+}
+await followLogin(910,'https://college.example/student',true);
+await followLogin(911,'https://other.example/student',false);
+await followLogin(912,'https://college.example/login',false,'reload');
+const otherTab = await reportForm(913,'https://college.example/student',{formsCount:0},'other');
+check('Previous high login risk stays on the adjacent same-origin document in its own tab', () =>
+  assert.equal(otherTab.result.previousLogin, undefined));
+const ordinaryLogin = form('Username','Member login');
+ordinaryLogin.suspiciousForms[0].action = 'https://store.example/session';
+const ordinaryBefore = await reportForm(914,'https://store.example/login',ordinaryLogin,'store-login');
+commit({tabId:914,documentId:'store-home',frameId:0,url:'https://store.example/home'});
+const ordinaryAfter = await reportForm(914,'https://store.example/home',{formsCount:0},'store-home');
+check('Ordinary same-origin login leaves no previous risk notice', () => {
+  assert.ok(ordinaryBefore.result.score < 60);
+  assert.equal(ordinaryAfter.result.previousLogin, undefined);
+  assert.equal(ordinaryAfter.result.score, 0);
+});
+const portalScores = [];
+for (const pageTitle of ['Alex National University', 'Mansoura University', 'Alex National University']) {
+  const {result} = await new Promise(resolve => receive({
+    type: 'PHISHGUARD_DOM_METADATA',
+    formMetadata: {pageTitle, formsCount: 0, suspiciousForms: []},
+    socialMeta: {primaryHeading: pageTitle, detectedPhrases: [], visibleHeadingsSample: [pageTitle]}
+  }, {frameId: 0, documentId: 'portal', url: portalUrl, tab: {id: 907, url: portalUrl}}, resolve));
+  assert.equal(result.signals.some(isImpersonation), pageTitle === 'Mansoura University');
+  portalScores.push(result.score);
+}
+check('Bundled worker updates identity without navigation', () => {
+  console.log('Bundled portal scores:', portalScores);
+  assert.equal(portalScores[0], portalScores[2]);
+  assert.ok(portalScores[1] > portalScores[0]);
+});
 console.log(`${tests.length} regression groups; original suite: ${baseline.passed}/${baseline.total}`);for(const r of baseline.results.filter(r=>!r.passed)) console.log(r.id,r.failureReason);assert.equal(baseline.failed,0);

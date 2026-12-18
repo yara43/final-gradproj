@@ -82,6 +82,8 @@ export interface SocialEngineeringMetadata {
   hasPaymentUrgency: boolean;
   hasPrizeOrRewardClaim: boolean;
   detectedPhrases: string[];
+  creditedProvider?: string;
+  primaryHeading?: string;
   visibleHeadingsSample: string[];
 }
 
